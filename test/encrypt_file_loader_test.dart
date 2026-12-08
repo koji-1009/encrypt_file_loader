@@ -8,6 +8,8 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 const _aesCbcKey = [
   169, 153, 153, 89, 151, 174, 104, 213, //
@@ -112,6 +114,61 @@ void main() {
     expect(
       await loader.loadAndDecrypt(
         url: 'http://127.0.0.1:${socketServer.port}/plain.json',
+        type: const TypePlain(),
+      ),
+      isA<LoaderUrlError>(),
+    );
+  });
+
+  test('downloads use the injected client, which stays open', () async {
+    final requested = <Uri>[];
+    final client = _RecordingClient((request) async {
+      requested.add(request.url);
+      return http.Response.bytes(
+        utf8.encode('{"key": "value"}'),
+        200,
+        headers: {'content-disposition': 'attachment; filename="mock.json"'},
+      );
+    });
+    final mocked = EncryptFileLoader.withExecutor(
+      NativeDatabase.memory(),
+      client: client,
+    );
+    addTearDown(mocked.close);
+
+    final result = await mocked.loadAndDecrypt(
+      url: 'https://example.com/data',
+      type: const TypePlain(),
+    );
+
+    expect(
+      result,
+      isA<LoaderSuccess>()
+          .having(
+            (result) => utf8.decode(result.data),
+            'text',
+            '{"key": "value"}',
+          )
+          .having((result) => result.filename, 'filename', 'mock.json'),
+    );
+    expect(requested, [Uri.parse('https://example.com/data')]);
+
+    await mocked.close();
+    expect(client.closed, isFalse);
+  });
+
+  test('a ClientException from the client is a LoaderUrlError', () async {
+    final mocked = EncryptFileLoader.withExecutor(
+      NativeDatabase.memory(),
+      client: MockClient(
+        (request) async => throw http.ClientException('failed', request.url),
+      ),
+    );
+    addTearDown(mocked.close);
+
+    expect(
+      await mocked.loadAndDecrypt(
+        url: 'https://example.com/data',
         type: const TypePlain(),
       ),
       isA<LoaderUrlError>(),
@@ -350,6 +407,19 @@ class _FixtureServer {
       request.response.statusCode = HttpStatus.notFound;
     }
     await request.response.close();
+  }
+}
+
+/// A [MockClient] that records whether it was closed.
+class _RecordingClient extends MockClient {
+  _RecordingClient(super.fn);
+
+  bool closed = false;
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
   }
 }
 

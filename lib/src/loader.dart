@@ -27,6 +27,9 @@ enum ResponseType { bodyBytes, bodyText }
 ///
 /// After [close] has been called, the other methods of this loader throw a
 /// [StateError].
+///
+/// Files are downloaded with package:http. Pass a `client` to either
+/// constructor to use your own `Client`, which the loader doesn't close.
 class EncryptFileLoader {
   /// Creates a loader that caches files in the database called [name].
   ///
@@ -52,11 +55,18 @@ class EncryptFileLoader {
   ///
   /// Use letters, digits and underscores in [name]. Throws an [ArgumentError]
   /// if [name] is empty.
+  ///
+  /// Files are downloaded with `client`, or, if it is `null`, with a new
+  /// client of package:http for each download, as `http.get` does. The loader
+  /// doesn't close `client`: close it yourself when no loader uses it anymore.
+  /// `client` isn't part of the database settings, so loaders that share a
+  /// database can use different clients.
   EncryptFileLoader({
     String name = 'encrypt_file_loader',
     Future<Directory> Function() databaseDirectory = getTemporaryDirectory,
     Uri? sqlite3Wasm,
     Uri? driftWorker,
+    this._client,
   }) : _lease = DatabaseLease.named((
          name: name,
          databaseDirectory: databaseDirectory,
@@ -77,10 +87,15 @@ class EncryptFileLoader {
   /// them is closed, even if none of them was used. Don't close [executor]
   /// yourself, don't reuse it afterwards, and don't use it for anything else,
   /// such as another drift database: the loader creates its own table in it.
-  EncryptFileLoader.withExecutor(QueryExecutor executor)
+  ///
+  /// Files are downloaded with `client`, or, if it is `null`, with a new
+  /// client of package:http for each download, as `http.get` does. The loader
+  /// doesn't close `client`: close it yourself when no loader uses it anymore.
+  EncryptFileLoader.withExecutor(QueryExecutor executor, {this._client})
     : _lease = DatabaseLease.executor(executor);
 
   final DatabaseLease _lease;
+  final http.Client? _client;
 
   Future<LoaderResult> loadAndDecrypt({
     required String url,
@@ -129,7 +144,10 @@ class EncryptFileLoader {
 
     try {
       final uri = Uri.parse(url);
-      final response = await http.get(uri);
+      final client = _client;
+      final response = client == null
+          ? await http.get(uri)
+          : await client.get(uri);
       if (response.statusCode == 200) {
         final entry = createEntity(
           url: url,

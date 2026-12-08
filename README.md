@@ -91,6 +91,23 @@ The loader takes ownership of the executor:
 - An executor from `driftDatabase` starts opening the database as soon as it is created.
 - Don't open the same database file with both `EncryptFileLoader()` and `EncryptFileLoader.withExecutor`: that opens two connections to one file, which is not supported.
 
+## Using your own HTTP client
+
+Both constructors take a `Client` from [http](https://pub.dev/packages/http) as `client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
+
+```dart
+final client = http.Client();
+final loader = EncryptFileLoader(client: client);
+
+// When no loader uses the client anymore:
+await loader.close();
+client.close();
+```
+
+- The loader doesn't close the client: close it yourself when no loader uses it anymore.
+- Without `client`, each download uses a new client, as `http.get` does.
+- The client isn't part of the database settings, so loaders that share a database can use different clients.
+
 ## Web
 
 If you want to run on the web, you need to read [drift web doc](https://drift.simonbinder.eu/platforms/web/). Especially when using wasm, refer to [Getting started](https://drift.simonbinder.eu/platforms/web/#getting-started).
