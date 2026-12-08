@@ -63,6 +63,27 @@ void main() {
     );
   });
 
+  test('a response that is not HTTP is a LoaderUrlError', () async {
+    final socketServer = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(socketServer.close);
+    socketServer.listen((socket) async {
+      socket.write('not an http response\r\n\r\n');
+      await socket.flush();
+      await socket.close();
+    });
+
+    expect(
+      await loader.loadAndDecrypt(
+        url: 'http://127.0.0.1:${socketServer.port}/plain.json',
+        type: const TypePlain(),
+      ),
+      isA<LoaderUrlError>(),
+    );
+  });
+
   test('loadAndDecrypt maps responses to results', () async {
     expect(
       await loader.loadAndDecrypt(

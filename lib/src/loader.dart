@@ -154,7 +154,7 @@ class EncryptFileLoader {
       }
     } on SocketException {
       return LoadResult.connectionError;
-    } on HttpException {
+    } on http.ClientException {
       return LoadResult.urlError;
     } on FormatException {
       return LoadResult.formatError;

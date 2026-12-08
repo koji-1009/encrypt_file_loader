@@ -27,13 +27,19 @@ class LoaderFailed implements LoaderResult {
   const LoaderFailed();
 }
 
-/// Load is failed by SocketException
+/// Load is failed by SocketException, for example because the server could
+/// not be reached.
+///
+/// On the web, such failures are reported as [LoaderUrlError].
 @immutable
 class LoaderConnectionError implements LoaderResult {
   const LoaderConnectionError();
 }
 
-/// Load is failed by HttpException
+/// Load is failed by a `ClientException` of package:http other than a
+/// SocketException, for example because the response was not valid HTTP.
+///
+/// On the web, every failure to reach the server is reported this way.
 @immutable
 class LoaderUrlError implements LoaderResult {
   const LoaderUrlError();
@@ -59,7 +65,7 @@ enum LoadResult {
   /// SocketException
   connectionError,
 
-  /// HttpException
+  /// `ClientException` of package:http other than SocketException
   urlError,
 
   /// FormatException
