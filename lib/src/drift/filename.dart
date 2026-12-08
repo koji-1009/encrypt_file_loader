@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:encrypt_file_loader/src/drift/db/connection.dart';
 
 part 'filename.g.dart';
 
@@ -28,8 +27,8 @@ class Caches extends Table {
 /// DataBase
 @DriftDatabase(tables: [Caches])
 class Database extends _$Database {
-  /// constructor
-  Database() : super(Connection.instance);
+  /// Creates the database on [e]; closing the database closes [e].
+  Database(super.e);
 
   @override
   int get schemaVersion => 1;

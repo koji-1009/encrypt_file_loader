@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:encrypt_file_loader/src/crypto_type.dart';
+import 'package:encrypt_file_loader/src/drift/database_lease.dart';
 import 'package:encrypt_file_loader/src/drift/filename.dart';
 import 'package:encrypt_file_loader/src/result.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 /// Decrypted result from db
 typedef DecryptResult = ({Uint8List data, String? filename});
@@ -14,10 +17,69 @@ typedef DecryptResult = ({Uint8List data, String? filename});
 enum ResponseType { bodyBytes, bodyText }
 
 /// [EncryptFileLoader] is a class that loads, caches, and decrypts.
+///
+/// Downloaded files are cached in a drift database. Loaders created with
+/// [EncryptFileLoader.new] and the same `name` share one database, and loaders
+/// created with [EncryptFileLoader.withExecutor] and the same executor share
+/// that executor's database. Call [close] when a loader is no longer needed:
+/// the database is closed when the last loader that shares it is closed.
+///
+/// After [close] has been called, the other methods of this loader throw a
+/// [StateError].
 class EncryptFileLoader {
-  EncryptFileLoader();
+  /// Creates a loader that caches files in the database called [name].
+  ///
+  /// The database is opened by the first method call that needs it, not by
+  /// this constructor. Loaders with the same [name] share one connection.
+  /// Create them all with equal arguments: if a loader for [name] is open and
+  /// its arguments differ from these, this constructor throws a [StateError].
+  /// For [databaseDirectory], pass the same function each time, such as a
+  /// `path_provider` function or a top-level function; two function literals
+  /// are never equal, even with the same body.
+  ///
+  /// On Android, iOS, macOS, Linux and Windows, the database is the file
+  /// `name.sqlite` in the directory returned by [databaseDirectory]. The
+  /// default, [getTemporaryDirectory], is a directory the operating system may
+  /// clear to free up space.
+  ///
+  /// On the web, [name] is the name of the database in the browser's storage,
+  /// and the database is opened with the SQLite WebAssembly module at
+  /// [sqlite3Wasm] and the drift worker at [driftWorker], which default to
+  /// `sqlite3.wasm` and `drift_worker.js` relative to the app's base URL.
+  /// [databaseDirectory] is ignored on the web; [sqlite3Wasm] and
+  /// [driftWorker] are ignored on other platforms.
+  ///
+  /// Use letters, digits and underscores in [name]. Throws an [ArgumentError]
+  /// if [name] is empty.
+  EncryptFileLoader({
+    String name = 'encrypt_file_loader',
+    Future<Directory> Function() databaseDirectory = getTemporaryDirectory,
+    Uri? sqlite3Wasm,
+    Uri? driftWorker,
+  }) : _lease = DatabaseLease.named((
+         name: name,
+         databaseDirectory: databaseDirectory,
+         sqlite3Wasm: sqlite3Wasm ?? Uri.parse('sqlite3.wasm'),
+         driftWorker: driftWorker ?? Uri.parse('drift_worker.js'),
+       ));
 
-  final _db = Database();
+  /// Creates a loader that caches files in a database running on [executor].
+  ///
+  /// Use this to give the loader an in-memory database in tests, such as
+  /// `NativeDatabase.memory()` from `package:drift/native.dart`, or to open
+  /// the database yourself, for example with `driftDatabase` from
+  /// `package:drift_flutter` and options that [EncryptFileLoader.new] doesn't
+  /// offer, such as `DriftNativeOptions.shareAcrossIsolates`.
+  ///
+  /// The loader takes ownership of [executor]. Loaders created with the same
+  /// [executor] object share it, and [executor] is closed when the last of
+  /// them is closed, even if none of them was used. Don't close [executor]
+  /// yourself, don't reuse it afterwards, and don't use it for anything else,
+  /// such as another drift database: the loader creates its own table in it.
+  EncryptFileLoader.withExecutor(QueryExecutor executor)
+    : _lease = DatabaseLease.executor(executor);
+
+  final DatabaseLease _lease;
 
   Future<LoaderResult> loadAndDecrypt({
     required String url,
@@ -56,7 +118,7 @@ class EncryptFileLoader {
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
   }) async {
-    final cache = await _db.getFile(url);
+    final cache = await (await _lease.database).getFile(url);
     if (cache != null) {
       return LoadResult.cached;
     }
@@ -86,7 +148,7 @@ class EncryptFileLoader {
           },
           filename: filename,
         );
-        await _db.insertCache(entry);
+        await (await _lease.database).insertCache(entry);
 
         return LoadResult.load;
       }
@@ -106,7 +168,7 @@ class EncryptFileLoader {
     required String url,
     required CryptoType type,
   }) async {
-    final cache = await _db.getFile(url);
+    final cache = await (await _lease.database).getFile(url);
     if (cache == null) {
       return null;
     }
@@ -117,26 +179,40 @@ class EncryptFileLoader {
   /// Delete all files.
   /// Returns the amount of rows that were deleted.
   Future<int> deleteAll() async {
-    return await _db.deleteAll();
+    return await (await _lease.database).deleteAll();
   }
 
   /// Delete files that belong to the [group].
   /// Returns the amount of rows that were deleted.
   Future<int> deleteGroup(String group) async {
-    return await _db.deleteGroup(group);
+    return await (await _lease.database).deleteGroup(group);
   }
 
   /// Delete files older than the [base].
   /// Returns the amount of rows that were deleted.
   Future<int> deleteOldFiles(DateTime base) async {
-    return await _db.deleteOldFiles(base);
+    return await (await _lease.database).deleteOldFiles(base);
   }
 
   /// Rebuilds the database file,
   /// repacking it into a minimal amount of disk space.
   Future<void> vacuum() async {
-    await _db.customStatement('vacuum;');
+    await (await _lease.database).customStatement('vacuum;');
   }
+
+  /// Closes this loader.
+  ///
+  /// The database is closed when the last loader that shares it is closed;
+  /// for loaders created with [EncryptFileLoader.withExecutor], that closes
+  /// the executor. The returned future completes when that is done, or right
+  /// away if other loaders still use the database. Loaders that are never
+  /// closed keep their database open.
+  ///
+  /// After this method has been called, the other methods of this loader
+  /// throw a [StateError]. Calling [close] again returns the future of the
+  /// first call. Wait for this loader's other futures before calling [close]:
+  /// operations still running when the database closes may fail.
+  Future<void> close() => _lease.release();
 }
 
 /// extension

@@ -1,0 +1,100 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:encrypt_file_loader/encrypt_file_loader.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+/// Answers `getTemporaryDirectory()` with [_temporaryPath].
+class _FakePathProvider extends PathProviderPlatform {
+  _FakePathProvider(this._temporaryPath);
+
+  final String _temporaryPath;
+
+  @override
+  Future<String?> getTemporaryPath() async => _temporaryPath;
+}
+
+/// Serves the files in `fixture/` on a local port.
+Future<HttpServer> _serveFixtures() async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen((request) async {
+    request.response.add(
+      await File('fixture${request.uri.path}').readAsBytes(),
+    );
+    await request.response.close();
+  });
+  return server;
+}
+
+void main() {
+  late Directory temporary;
+  late HttpServer server;
+
+  String url(String path) =>
+      'http://${server.address.host}:${server.port}/$path';
+
+  File databaseFile(Directory directory, String name) =>
+      File('${directory.path}${Platform.pathSeparator}$name.sqlite');
+
+  setUp(() async {
+    temporary = await Directory.systemTemp.createTemp('encrypt_file_loader');
+    PathProviderPlatform.instance = _FakePathProvider(temporary.path);
+    server = await _serveFixtures();
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+    await temporary.delete(recursive: true);
+  });
+
+  test('the default database is in the temporary directory, and keeps its '
+      'data after closing', () async {
+    final loader = EncryptFileLoader();
+    expect(await loader.load(url: url('plain.json')), LoadResult.load);
+    await loader.close();
+
+    expect(databaseFile(temporary, 'encrypt_file_loader').existsSync(), isTrue);
+
+    final reopened = EncryptFileLoader();
+    expect(await reopened.load(url: url('plain.json')), LoadResult.cached);
+    await reopened.close();
+  });
+
+  test('a custom name and directory decide the database file', () async {
+    final directory = await temporary.createTemp('custom');
+    Future<Directory> customDirectory() async => directory;
+
+    final loader = EncryptFileLoader(
+      name: 'custom_cache',
+      databaseDirectory: customDirectory,
+    );
+    await loader.deleteAll();
+    await loader.close();
+
+    expect(databaseFile(directory, 'custom_cache').existsSync(), isTrue);
+    expect(
+      databaseFile(temporary, 'encrypt_file_loader').existsSync(),
+      isFalse,
+    );
+  });
+
+  test('loaders with the same name share one database, with no drift '
+      'warning', () async {
+    final printed = <String>[];
+    final originalPrint = driftRuntimeOptions.debugPrint;
+    driftRuntimeOptions.debugPrint = printed.add;
+    addTearDown(() {
+      driftRuntimeOptions.debugPrint = originalPrint;
+    });
+
+    final first = EncryptFileLoader();
+    final second = EncryptFileLoader();
+    await first.load(url: url('plain.json'));
+    expect(await second.load(url: url('plain.json')), LoadResult.cached);
+    await first.close();
+    await second.close();
+
+    expect(printed.where((line) => line.contains('WARNING (drift)')), isEmpty);
+  });
+}
