@@ -1,6 +1,5 @@
 import 'package:drift/drift.dart';
-
-import 'db/connection.dart';
+import 'package:encrypt_file_loader/src/drift/db/connection.dart';
 
 part 'filename.g.dart';
 
@@ -27,11 +26,7 @@ class Caches extends Table {
 }
 
 /// DataBase
-@DriftDatabase(
-  tables: [
-    Caches,
-  ],
-)
+@DriftDatabase(tables: [Caches])
 class Database extends _$Database {
   /// constructor
   Database() : super(Connection.instance);
@@ -62,9 +57,9 @@ class Database extends _$Database {
 
   /// Delete files older than the [base].
   /// Returns the amount of rows that were deleted.
-  Future<int> deleteOldFiles(DateTime base) =>
-      (delete(caches)..where((tbl) => tbl.updated.isSmallerOrEqualValue(base)))
-          .go();
+  Future<int> deleteOldFiles(DateTime base) => (delete(
+    caches,
+  )..where((tbl) => tbl.updated.isSmallerOrEqualValue(base))).go();
 }
 
 /// Create entity for saving
@@ -73,11 +68,10 @@ CachesCompanion createEntity({
   required String group,
   required Uint8List bytes,
   required String? filename,
-}) =>
-    CachesCompanion(
-      url: Value(url),
-      group: Value(group),
-      bytes: Value(bytes),
-      filename: Value(filename),
-      updated: Value(DateTime.now()),
-    );
+}) => CachesCompanion(
+  url: Value(url),
+  group: Value(group),
+  bytes: Value(bytes),
+  filename: Value(filename),
+  updated: Value(DateTime.now()),
+);
