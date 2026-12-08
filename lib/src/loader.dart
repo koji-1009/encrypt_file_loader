@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:encrypt_file_loader/src/content_disposition.dart';
 import 'package:encrypt_file_loader/src/crypto_type.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
 import 'package:encrypt_file_loader/src/drift/filename.dart';
@@ -113,6 +114,9 @@ class EncryptFileLoader {
   }
 
   /// Load file from server or internal db.
+  ///
+  /// The file name is taken from the `Content-Disposition` header of the
+  /// response, or else from the last segment of the URL's path.
   Future<LoadResult> load({
     required String url,
     ResponseType responseType = ResponseType.bodyBytes,
@@ -127,16 +131,6 @@ class EncryptFileLoader {
       final uri = Uri.parse(url);
       final response = await http.get(uri);
       if (response.statusCode == 200) {
-        String? filename;
-        final disposition = response.headers['Content-Disposition']?.toString();
-        if (disposition != null) {
-          final reg = RegExp('''/filename[^;=\n]*=((['"]).*?2|[^;\n]*)/''');
-          final match = reg.firstMatch(disposition);
-          filename = match?[0];
-        } else {
-          filename = uri.pathSegments.last;
-        }
-
         final entry = createEntity(
           url: url,
           group: group,
@@ -146,7 +140,7 @@ class EncryptFileLoader {
               (jsonDecode(response.body) as List).cast<int>(),
             ),
           },
-          filename: filename,
+          filename: _filename(response, uri),
         );
         await (await _lease.database).insertCache(entry);
 
@@ -213,6 +207,25 @@ class EncryptFileLoader {
   /// first call. Wait for this loader's other futures before calling [close]:
   /// operations still running when the database closes may fail.
   Future<void> close() => _lease.release();
+}
+
+/// The name of a downloaded file: the one that the `Content-Disposition`
+/// header of [response] gives, or else the last segment of the path of [uri],
+/// if it isn't empty.
+String? _filename(http.Response response, Uri uri) {
+  final disposition = response.headers['content-disposition'];
+  if (disposition != null) {
+    final filename = filenameFromContentDisposition(disposition);
+    if (filename != null) {
+      return filename;
+    }
+  }
+
+  final segments = uri.pathSegments;
+  if (segments.isEmpty || segments.last.isEmpty) {
+    return null;
+  }
+  return segments.last;
 }
 
 /// extension

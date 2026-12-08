@@ -63,6 +63,25 @@ void main() {
     );
   });
 
+  test('the file name comes from Content-Disposition or the URL', () async {
+    final disposition = Uri.encodeQueryComponent(
+      'attachment; filename="fallback.json"; '
+      "filename*=UTF-8''%E6%97%A5%E6%9C%AC.json",
+    );
+    final filenames = {
+      server.url('plain.json?disposition=$disposition'): '日本.json',
+      server.url('plain.json?disposition=inline'): 'plain.json',
+      server.origin: null,
+      '${server.origin}/': null,
+    };
+
+    for (final MapEntry(key: url, value: filename) in filenames.entries) {
+      expect(await loader.load(url: url), LoadResult.load, reason: url);
+      final result = await loader.getData(url: url, type: const TypePlain());
+      expect(result?.filename, filename, reason: url);
+    }
+  });
+
   test('a response that is not HTTP is a LoaderUrlError', () async {
     final socketServer = await ServerSocket.bind(
       InternetAddress.loopbackIPv4,
@@ -289,10 +308,16 @@ class _FixtureServer {
 
   Future<void> close() => _server.close(force: true);
 
-  /// Serves the file at the path of the request.
+  /// Serves `fixture/plain.json` for `/`, and the file at the path otherwise.
+  /// A `disposition` query parameter becomes the `Content-Disposition` header.
   Future<void> _handle(HttpRequest request) async {
     requests.add(request.uri.path);
-    final file = File('fixture${request.uri.path}');
+    final path = request.uri.path == '/' ? '/plain.json' : request.uri.path;
+    final file = File('fixture$path');
+    final disposition = request.uri.queryParameters['disposition'];
+    if (disposition != null) {
+      request.response.headers.set('Content-Disposition', disposition);
+    }
     if (file.existsSync()) {
       request.response.add(await file.readAsBytes());
     } else {
