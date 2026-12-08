@@ -11,30 +11,52 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
   static const VerificationMeta _urlMeta = const VerificationMeta('url');
   @override
   late final GeneratedColumn<String> url = GeneratedColumn<String>(
-      'url', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+    'url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
   static const VerificationMeta _groupMeta = const VerificationMeta('group');
   @override
   late final GeneratedColumn<String> group = GeneratedColumn<String>(
-      'group', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+    'group',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
   static const VerificationMeta _bytesMeta = const VerificationMeta('bytes');
   @override
   late final GeneratedColumn<Uint8List> bytes = GeneratedColumn<Uint8List>(
-      'bytes', aliasedName, false,
-      type: DriftSqlType.blob, requiredDuringInsert: true);
-  static const VerificationMeta _filenameMeta =
-      const VerificationMeta('filename');
+    'bytes',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _filenameMeta = const VerificationMeta(
+    'filename',
+  );
   @override
   late final GeneratedColumn<String> filename = GeneratedColumn<String>(
-      'filename', aliasedName, true,
-      type: DriftSqlType.string, requiredDuringInsert: false);
-  static const VerificationMeta _updatedMeta =
-      const VerificationMeta('updated');
+    'filename',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedMeta = const VerificationMeta(
+    'updated',
+  );
   @override
   late final GeneratedColumn<DateTime> updated = GeneratedColumn<DateTime>(
-      'updated', aliasedName, false,
-      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+    'updated',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
   @override
   List<GeneratedColumn> get $columns => [url, group, bytes, filename, updated];
   @override
@@ -43,35 +65,47 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
   String get actualTableName => $name;
   static const String $name = 'caches';
   @override
-  VerificationContext validateIntegrity(Insertable<Cache> instance,
-      {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<Cache> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('url')) {
       context.handle(
-          _urlMeta, url.isAcceptableOrUnknown(data['url']!, _urlMeta));
+        _urlMeta,
+        url.isAcceptableOrUnknown(data['url']!, _urlMeta),
+      );
     } else if (isInserting) {
       context.missing(_urlMeta);
     }
     if (data.containsKey('group')) {
       context.handle(
-          _groupMeta, group.isAcceptableOrUnknown(data['group']!, _groupMeta));
+        _groupMeta,
+        group.isAcceptableOrUnknown(data['group']!, _groupMeta),
+      );
     } else if (isInserting) {
       context.missing(_groupMeta);
     }
     if (data.containsKey('bytes')) {
       context.handle(
-          _bytesMeta, bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta));
+        _bytesMeta,
+        bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta),
+      );
     } else if (isInserting) {
       context.missing(_bytesMeta);
     }
     if (data.containsKey('filename')) {
-      context.handle(_filenameMeta,
-          filename.isAcceptableOrUnknown(data['filename']!, _filenameMeta));
+      context.handle(
+        _filenameMeta,
+        filename.isAcceptableOrUnknown(data['filename']!, _filenameMeta),
+      );
     }
     if (data.containsKey('updated')) {
-      context.handle(_updatedMeta,
-          updated.isAcceptableOrUnknown(data['updated']!, _updatedMeta));
+      context.handle(
+        _updatedMeta,
+        updated.isAcceptableOrUnknown(data['updated']!, _updatedMeta),
+      );
     } else if (isInserting) {
       context.missing(_updatedMeta);
     }
@@ -84,16 +118,26 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
   Cache map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return Cache(
-      url: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}url'])!,
-      group: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}group'])!,
-      bytes: attachedDatabase.typeMapping
-          .read(DriftSqlType.blob, data['${effectivePrefix}bytes'])!,
-      filename: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}filename']),
-      updated: attachedDatabase.typeMapping
-          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated'])!,
+      url: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}url'],
+      )!,
+      group: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}group'],
+      )!,
+      bytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}bytes'],
+      )!,
+      filename: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}filename'],
+      ),
+      updated: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated'],
+      )!,
     );
   }
 
@@ -119,12 +163,13 @@ class Cache extends DataClass implements Insertable<Cache> {
 
   /// last edited date and time
   final DateTime updated;
-  const Cache(
-      {required this.url,
-      required this.group,
-      required this.bytes,
-      this.filename,
-      required this.updated});
+  const Cache({
+    required this.url,
+    required this.group,
+    required this.bytes,
+    this.filename,
+    required this.updated,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -150,8 +195,10 @@ class Cache extends DataClass implements Insertable<Cache> {
     );
   }
 
-  factory Cache.fromJson(Map<String, dynamic> json,
-      {ValueSerializer? serializer}) {
+  factory Cache.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return Cache(
       url: serializer.fromJson<String>(json['url']),
@@ -173,19 +220,19 @@ class Cache extends DataClass implements Insertable<Cache> {
     };
   }
 
-  Cache copyWith(
-          {String? url,
-          String? group,
-          Uint8List? bytes,
-          Value<String?> filename = const Value.absent(),
-          DateTime? updated}) =>
-      Cache(
-        url: url ?? this.url,
-        group: group ?? this.group,
-        bytes: bytes ?? this.bytes,
-        filename: filename.present ? filename.value : this.filename,
-        updated: updated ?? this.updated,
-      );
+  Cache copyWith({
+    String? url,
+    String? group,
+    Uint8List? bytes,
+    Value<String?> filename = const Value.absent(),
+    DateTime? updated,
+  }) => Cache(
+    url: url ?? this.url,
+    group: group ?? this.group,
+    bytes: bytes ?? this.bytes,
+    filename: filename.present ? filename.value : this.filename,
+    updated: updated ?? this.updated,
+  );
   Cache copyWithCompanion(CachesCompanion data) {
     return Cache(
       url: data.url.present ? data.url.value : this.url,
@@ -210,7 +257,12 @@ class Cache extends DataClass implements Insertable<Cache> {
 
   @override
   int get hashCode => Object.hash(
-      url, group, $driftBlobEquality.hash(bytes), filename, updated);
+    url,
+    group,
+    $driftBlobEquality.hash(bytes),
+    filename,
+    updated,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -244,10 +296,10 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     this.filename = const Value.absent(),
     required DateTime updated,
     this.rowid = const Value.absent(),
-  })  : url = Value(url),
-        group = Value(group),
-        bytes = Value(bytes),
-        updated = Value(updated);
+  }) : url = Value(url),
+       group = Value(group),
+       bytes = Value(bytes),
+       updated = Value(updated);
   static Insertable<Cache> custom({
     Expression<String>? url,
     Expression<String>? group,
@@ -266,13 +318,14 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     });
   }
 
-  CachesCompanion copyWith(
-      {Value<String>? url,
-      Value<String>? group,
-      Value<Uint8List>? bytes,
-      Value<String?>? filename,
-      Value<DateTime>? updated,
-      Value<int>? rowid}) {
+  CachesCompanion copyWith({
+    Value<String>? url,
+    Value<String>? group,
+    Value<Uint8List>? bytes,
+    Value<String?>? filename,
+    Value<DateTime>? updated,
+    Value<int>? rowid,
+  }) {
     return CachesCompanion(
       url: url ?? this.url,
       group: group ?? this.group,
@@ -358,19 +411,29 @@ class $$CachesTableFilterComposer extends Composer<_$Database, $CachesTable> {
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnFilters<String> get url => $composableBuilder(
-      column: $table.url, builder: (column) => ColumnFilters(column));
+    column: $table.url,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get group => $composableBuilder(
-      column: $table.group, builder: (column) => ColumnFilters(column));
+    column: $table.group,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<Uint8List> get bytes => $composableBuilder(
-      column: $table.bytes, builder: (column) => ColumnFilters(column));
+    column: $table.bytes,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get filename => $composableBuilder(
-      column: $table.filename, builder: (column) => ColumnFilters(column));
+    column: $table.filename,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<DateTime> get updated => $composableBuilder(
-      column: $table.updated, builder: (column) => ColumnFilters(column));
+    column: $table.updated,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$CachesTableOrderingComposer extends Composer<_$Database, $CachesTable> {
@@ -382,19 +445,29 @@ class $$CachesTableOrderingComposer extends Composer<_$Database, $CachesTable> {
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnOrderings<String> get url => $composableBuilder(
-      column: $table.url, builder: (column) => ColumnOrderings(column));
+    column: $table.url,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get group => $composableBuilder(
-      column: $table.group, builder: (column) => ColumnOrderings(column));
+    column: $table.group,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<Uint8List> get bytes => $composableBuilder(
-      column: $table.bytes, builder: (column) => ColumnOrderings(column));
+    column: $table.bytes,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get filename => $composableBuilder(
-      column: $table.filename, builder: (column) => ColumnOrderings(column));
+    column: $table.filename,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<DateTime> get updated => $composableBuilder(
-      column: $table.updated, builder: (column) => ColumnOrderings(column));
+    column: $table.updated,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CachesTableAnnotationComposer
@@ -422,20 +495,24 @@ class $$CachesTableAnnotationComposer
       $composableBuilder(column: $table.updated, builder: (column) => column);
 }
 
-class $$CachesTableTableManager extends RootTableManager<
-    _$Database,
-    $CachesTable,
-    Cache,
-    $$CachesTableFilterComposer,
-    $$CachesTableOrderingComposer,
-    $$CachesTableAnnotationComposer,
-    $$CachesTableCreateCompanionBuilder,
-    $$CachesTableUpdateCompanionBuilder,
-    (Cache, BaseReferences<_$Database, $CachesTable, Cache>),
-    Cache,
-    PrefetchHooks Function()> {
+class $$CachesTableTableManager
+    extends
+        RootTableManager<
+          _$Database,
+          $CachesTable,
+          Cache,
+          $$CachesTableFilterComposer,
+          $$CachesTableOrderingComposer,
+          $$CachesTableAnnotationComposer,
+          $$CachesTableCreateCompanionBuilder,
+          $$CachesTableUpdateCompanionBuilder,
+          (Cache, BaseReferences<_$Database, $CachesTable, Cache>),
+          Cache,
+          PrefetchHooks Function()
+        > {
   $$CachesTableTableManager(_$Database db, $CachesTable table)
-      : super(TableManagerState(
+    : super(
+        TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
@@ -444,57 +521,65 @@ class $$CachesTableTableManager extends RootTableManager<
               $$CachesTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$CachesTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<String> url = const Value.absent(),
-            Value<String> group = const Value.absent(),
-            Value<Uint8List> bytes = const Value.absent(),
-            Value<String?> filename = const Value.absent(),
-            Value<DateTime> updated = const Value.absent(),
-            Value<int> rowid = const Value.absent(),
-          }) =>
-              CachesCompanion(
-            url: url,
-            group: group,
-            bytes: bytes,
-            filename: filename,
-            updated: updated,
-            rowid: rowid,
-          ),
-          createCompanionCallback: ({
-            required String url,
-            required String group,
-            required Uint8List bytes,
-            Value<String?> filename = const Value.absent(),
-            required DateTime updated,
-            Value<int> rowid = const Value.absent(),
-          }) =>
-              CachesCompanion.insert(
-            url: url,
-            group: group,
-            bytes: bytes,
-            filename: filename,
-            updated: updated,
-            rowid: rowid,
-          ),
+          updateCompanionCallback:
+              ({
+                Value<String> url = const Value.absent(),
+                Value<String> group = const Value.absent(),
+                Value<Uint8List> bytes = const Value.absent(),
+                Value<String?> filename = const Value.absent(),
+                Value<DateTime> updated = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachesCompanion(
+                url: url,
+                group: group,
+                bytes: bytes,
+                filename: filename,
+                updated: updated,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String url,
+                required String group,
+                required Uint8List bytes,
+                Value<String?> filename = const Value.absent(),
+                required DateTime updated,
+                Value<int> rowid = const Value.absent(),
+              }) => CachesCompanion.insert(
+                url: url,
+                group: group,
+                bytes: bytes,
+                filename: filename,
+                updated: updated,
+                rowid: rowid,
+              ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$CachesTable, Cache>(table),
+                  BaseReferences<_$Database, $CachesTable, Cache>(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
-        ));
+        ),
+      );
 }
 
-typedef $$CachesTableProcessedTableManager = ProcessedTableManager<
-    _$Database,
-    $CachesTable,
-    Cache,
-    $$CachesTableFilterComposer,
-    $$CachesTableOrderingComposer,
-    $$CachesTableAnnotationComposer,
-    $$CachesTableCreateCompanionBuilder,
-    $$CachesTableUpdateCompanionBuilder,
-    (Cache, BaseReferences<_$Database, $CachesTable, Cache>),
-    Cache,
-    PrefetchHooks Function()>;
+typedef $$CachesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$Database,
+      $CachesTable,
+      Cache,
+      $$CachesTableFilterComposer,
+      $$CachesTableOrderingComposer,
+      $$CachesTableAnnotationComposer,
+      $$CachesTableCreateCompanionBuilder,
+      $$CachesTableUpdateCompanionBuilder,
+      (Cache, BaseReferences<_$Database, $CachesTable, Cache>),
+      Cache,
+      PrefetchHooks Function()
+    >;
 
 class $DatabaseManager {
   final _$Database _db;

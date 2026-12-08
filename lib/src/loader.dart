@@ -150,13 +150,8 @@ class EncryptFileLoader {
   /// Rebuilds the database file,
   /// repacking it into a minimal amount of disk space.
   Future<void> vacuum() async {
-    await compute(_vacuum, _db);
+    await _db.customStatement('vacuum;');
   }
-}
-
-/// Run vacuum on background thread.
-Future<void> _vacuum(Database db) async {
-  await db.customStatement('vacuum;');
 }
 
 /// extension

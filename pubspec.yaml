@@ -4,28 +4,21 @@ version: 5.0.0
 homepage: https://github.com/koji-1009/encrypt_file_loader
 
 environment:
-  sdk: '>=3.4.0 <4.0.0'
-  flutter: '>=3.22.0'
+  sdk: '>=3.13.0 <4.0.0'
+  flutter: '>=3.47.0'
 
 dependencies:
   flutter:
     sdk: flutter
-
-  http: ^1.2.2
-
-  drift: ^2.22.0
-  sqlite3_flutter_libs: ^0.5.0
-
-  path_provider: ^2.0.0
-  path: ^1.8.0
-
-  webcrypto: ^0.5.6
+  drift: ^2.32.0
+  drift_flutter: ^0.3.0
+  http: ^1.6.0
+  path_provider: ^2.1.6
+  webcrypto: ^0.6.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
-  flutter_lints: ^4.0.0
-
+  flutter_lints: ^6.0.0
   build_runner: ^2.0.0
   drift_dev: ^2.22.0
