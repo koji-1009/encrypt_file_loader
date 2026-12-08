@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -80,6 +81,20 @@ void main() {
       final result = await loader.getData(url: url, type: const TypePlain());
       expect(result?.filename, filename, reason: url);
     }
+  });
+
+  test('concurrent loads of one URL both succeed', () async {
+    final release = Completer<void>();
+    server.hold = release.future;
+    final url = server.url('plain.json');
+
+    final loads = Future.wait([loader.load(url: url), loader.load(url: url)]);
+    await server.waitForRequests(2);
+    release.complete();
+
+    expect(await loads, [LoadResult.load, LoadResult.load]);
+    final result = await loader.getData(url: url, type: const TypePlain());
+    expect(result?.data, File('fixture/plain.json').readAsBytesSync());
   });
 
   test('a response that is not HTTP is a LoaderUrlError', () async {
@@ -292,6 +307,9 @@ class _FixtureServer {
   /// The paths of the requests, in order.
   final List<String> requests = [];
 
+  /// When set, responses wait for this future.
+  Future<void>? hold;
+
   static Future<_FixtureServer> start() async {
     final server = _FixtureServer._(
       await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
@@ -306,12 +324,20 @@ class _FixtureServer {
   /// The URL of [path] on this server.
   String url(String path) => '$origin/$path';
 
+  /// Completes once the server has received [count] requests.
+  Future<void> waitForRequests(int count) async {
+    while (requests.length < count) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
   Future<void> close() => _server.close(force: true);
 
   /// Serves `fixture/plain.json` for `/`, and the file at the path otherwise.
   /// A `disposition` query parameter becomes the `Content-Disposition` header.
   Future<void> _handle(HttpRequest request) async {
     requests.add(request.uri.path);
+    await hold;
     final path = request.uri.path == '/' ? '/plain.json' : request.uri.path;
     final file = File('fixture$path');
     final disposition = request.uri.queryParameters['disposition'];

@@ -33,8 +33,9 @@ class Database extends _$Database {
   @override
   int get schemaVersion => 1;
 
-  /// Insert cache file.
-  Future<int> insertCache(CachesCompanion entry) => into(caches).insert(entry);
+  /// Insert cache file, or replace the cached file of the same URL.
+  Future<int> insertCache(CachesCompanion entry) =>
+      into(caches).insertOnConflictUpdate(entry);
 
   /// Get cache file.
   Future<Cache?> getFile(String url) =>
