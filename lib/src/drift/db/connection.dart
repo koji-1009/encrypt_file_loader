@@ -1,6 +1,5 @@
 import 'package:drift/drift.dart';
-
-import 'connection_stub.dart'
+import 'package:encrypt_file_loader/src/drift/db/connection_stub.dart'
     if (dart.library.io) 'db_ffi.dart'
     if (dart.library.js_interop) 'db_web.dart';
 

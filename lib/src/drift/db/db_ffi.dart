@@ -8,8 +8,6 @@ const _databaseName = 'encrypt_file_loader';
 LazyDatabase getDatabase() => LazyDatabase(() async {
   return driftDatabase(
     name: _databaseName,
-    native: const DriftNativeOptions(
-      databaseDirectory: getTemporaryDirectory,
-    ),
+    native: const DriftNativeOptions(databaseDirectory: getTemporaryDirectory),
   );
 });

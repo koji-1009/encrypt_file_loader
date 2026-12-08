@@ -1,3 +1,6 @@
+/// @docImport 'package:encrypt_file_loader/src/loader.dart';
+library;
+
 import 'package:flutter/foundation.dart';
 
 /// Result pattern on [EncryptFileLoader.loadAndDecrypt]
@@ -6,10 +9,7 @@ sealed class LoaderResult {}
 /// Load is success
 @immutable
 class LoaderSuccess implements LoaderResult {
-  const LoaderSuccess({
-    required this.data,
-    required this.filename,
-  });
+  const LoaderSuccess({required this.data, required this.filename});
 
   final Uint8List data;
   final String? filename;

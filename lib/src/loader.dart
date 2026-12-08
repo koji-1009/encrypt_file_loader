@@ -8,16 +8,10 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 /// Decrypted result from db
-typedef DecryptResult = ({
-  Uint8List data,
-  String? filename,
-});
+typedef DecryptResult = ({Uint8List data, String? filename});
 
 /// Encrypted data is retrieved in the response
-enum ResponseType {
-  bodyBytes,
-  bodyText,
-}
+enum ResponseType { bodyBytes, bodyText }
 
 /// [EncryptFileLoader] is a class that loads, caches, and decrypts.
 class EncryptFileLoader {
@@ -39,18 +33,12 @@ class EncryptFileLoader {
     switch (result) {
       case LoadResult.cached:
       case LoadResult.load:
-        final result = await getData(
-          url: url,
-          type: type,
-        );
+        final result = await getData(url: url, type: type);
         if (result == null) {
           return const LoaderEmpty();
         }
 
-        return LoaderSuccess(
-          data: result.data,
-          filename: result.filename,
-        );
+        return LoaderSuccess(data: result.data, filename: result.filename);
       case LoadResult.failed:
         return const LoaderFailed();
       case LoadResult.connectionError:
@@ -93,8 +81,8 @@ class EncryptFileLoader {
           bytes: switch (responseType) {
             ResponseType.bodyBytes => response.bodyBytes,
             ResponseType.bodyText => Uint8List.fromList(
-                json.decode(response.body).cast<int>(),
-              ),
+              (jsonDecode(response.body) as List).cast<int>(),
+            ),
           },
           filename: filename,
         );
@@ -123,10 +111,7 @@ class EncryptFileLoader {
       return null;
     }
 
-    return type.decrypt(
-      bytes: cache.bytes,
-      filename: cache.filename,
-    );
+    return type.decrypt(bytes: cache.bytes, filename: cache.filename);
   }
 
   /// Delete all files.
@@ -163,24 +148,16 @@ extension on CryptoType {
   }) async {
     final data = switch (this) {
       TypePlain() => bytes,
-      TypeAesCbc(
-        key: final key,
-        iv: final iv,
-      ) =>
-        await key.decryptBytes(
-          bytes,
-          iv,
-        ),
+      TypeAesCbc(key: final key, iv: final iv) => await key.decryptBytes(
+        bytes,
+        iv,
+      ),
       TypeAesCtr(
         key: final key,
         counter: final counter,
         length: final length,
       ) =>
-        await key.decryptBytes(
-          bytes,
-          counter,
-          length,
-        ),
+        await key.decryptBytes(bytes, counter, length),
       TypeAesGcm(
         key: final key,
         iv: final iv,
@@ -194,19 +171,12 @@ extension on CryptoType {
           additionalData: additionalData,
           tagLength: tagLength,
         ),
-      TypeRsaOaep(
-        key: final key,
-        label: final label,
-      ) =>
-        await key.decryptBytes(
-          bytes,
-          label: label,
-        ),
+      TypeRsaOaep(key: final key, label: final label) => await key.decryptBytes(
+        bytes,
+        label: label,
+      ),
     };
 
-    return (
-      data: Uint8List.fromList(data),
-      filename: filename,
-    );
+    return (data: Uint8List.fromList(data), filename: filename);
   }
 }

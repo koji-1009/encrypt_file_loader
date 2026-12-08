@@ -14,10 +14,7 @@ class TypePlain implements CryptoType {
 /// see [AesCbcSecretKey]
 @immutable
 class TypeAesCbc implements CryptoType {
-  const TypeAesCbc({
-    required this.key,
-    required this.iv,
-  });
+  const TypeAesCbc({required this.key, required this.iv});
 
   final AesCbcSecretKey key;
   final Uint8List iv;
@@ -58,10 +55,7 @@ class TypeAesGcm implements CryptoType {
 /// see [RsaOaepPrivateKey]
 @immutable
 class TypeRsaOaep implements CryptoType {
-  const TypeRsaOaep({
-    required this.key,
-    this.label,
-  });
+  const TypeRsaOaep({required this.key, this.label});
 
   final RsaOaepPrivateKey key;
   final List<int>? label;
