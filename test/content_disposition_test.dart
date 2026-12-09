@@ -102,4 +102,11 @@ void main() {
       isNull,
     );
   });
+
+  test('a malformed header gives null', () {
+    expect(
+      filenameFromContentDisposition('attachment; filename="unterminated'),
+      isNull,
+    );
+  });
 }

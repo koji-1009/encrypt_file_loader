@@ -1,12 +1,5 @@
 import 'dart:convert';
-
-/// One parameter of a `Content-Disposition` header: its name, then either a
-/// quoted string or a token as its value.
-final _parameter = RegExp(
-  r''';\s*([^\s;=]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]*))''',
-);
-
-final _quotedPair = RegExp(r'\\(.)');
+import 'dart:io' show HeaderValue, HttpException;
 
 /// An RFC 8187 `ext-value`: a charset, a language, and a value made of ASCII
 /// characters and valid percent escapes, which [Uri] decodes without throwing
@@ -23,21 +16,16 @@ final _pathSeparator = RegExp(r'[/\\]');
 /// As RFC 6266 specifies, `filename*` takes precedence over `filename`, and
 /// only the last component of a path is used.
 String? filenameFromContentDisposition(String value) {
-  String? extended;
-  String? plain;
-  for (final match in _parameter.allMatches(value)) {
-    final quoted = match[2];
-    final parameter = quoted == null
-        ? match[3]!
-        : quoted.replaceAllMapped(_quotedPair, (pair) => pair[1]!);
-    switch (match[1]!.toLowerCase()) {
-      case 'filename*':
-        extended ??= _decodeExtendedValue(parameter);
-      case 'filename':
-        plain ??= parameter;
-    }
+  final Map<String, String?> parameters;
+  try {
+    parameters = HeaderValue.parse(value).parameters;
+  } on HttpException {
+    return null;
   }
-  return lastPathComponent(extended) ?? lastPathComponent(plain);
+  final extended = parameters['filename*'];
+  final decoded = extended == null ? null : _decodeExtendedValue(extended);
+  return lastPathComponent(decoded) ??
+      lastPathComponent(parameters['filename']);
 }
 
 String? _decodeExtendedValue(String value) {
