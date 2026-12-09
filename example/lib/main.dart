@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -32,8 +33,15 @@ class MyHomePage extends StatefulWidget {
 }
 
 class _MyHomePageState extends State<MyHomePage> {
-  final _db = EncryptFileLoader();
+  // Loaders created with the same name share one database connection.
+  final _loader = EncryptFileLoader();
   String _result = 'no loaded data';
+
+  @override
+  void dispose() {
+    unawaited(_loader.close());
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,7 +54,7 @@ class _MyHomePageState extends State<MyHomePage> {
             Text(_result),
             ElevatedButton(
               onPressed: () async {
-                final value = await _db.loadAndDecrypt(
+                final value = await _loader.loadAndDecrypt(
                   url: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/plain.json',
                   type: const TypePlain(),
                   responseType: ResponseType.bodyBytes,
@@ -100,7 +108,7 @@ class _MyHomePageState extends State<MyHomePage> {
                   222,
                 ]);
 
-                final value = await _db.loadAndDecrypt(
+                final value = await _loader.loadAndDecrypt(
                   url: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/aes_cbc.json',
                   type: TypeAesCbc(key: key, iv: iv),
                   responseType: ResponseType.bodyText,

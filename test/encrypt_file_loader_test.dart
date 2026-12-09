@@ -1,1 +1,645 @@
-void main() {}
+import 'dart:async';
+import 'dart:convert';
+import 'dart:developer' show reachabilityBarrier;
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart'
+    show
+        ApplyInterceptor,
+        QueryExecutor,
+        QueryExecutorUser,
+        QueryInterceptor,
+        driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:encrypt_file_loader/encrypt_file_loader.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+const _aesCbcKey = [
+  169, 153, 153, 89, 151, 174, 104, 213, //
+  193, 185, 118, 112, 123, 39, 157, 141,
+];
+
+const _aesCbcIv = [
+  205, 108, 3, 111, 125, 147, 153, 175, //
+  228, 101, 195, 225, 18, 252, 192, 222,
+];
+
+void main() {
+  late _FixtureServer server;
+  late _CloseCounter closeCounter;
+  late QueryExecutor executor;
+  late EncryptFileLoader loader;
+
+  setUp(() async {
+    server = await _FixtureServer.start();
+    closeCounter = _CloseCounter();
+    executor = NativeDatabase.memory().interceptWith(closeCounter);
+    loader = EncryptFileLoader.withExecutor(executor);
+  });
+
+  tearDown(() async {
+    await loader.close();
+    await executor.close();
+    await server.close();
+  });
+
+  test('load downloads a file once, then uses the cache', () async {
+    final url = server.url('plain.json');
+
+    expect(await loader.load(url: url), LoadResult.load);
+    expect(await loader.load(url: url), LoadResult.cached);
+    expect(server.requests, ['/plain.json']);
+  });
+
+  test('getData returns the cached bytes and file name', () async {
+    final url = server.url('plain.json');
+    await loader.load(url: url);
+
+    final result = await loader.getData(url: url, type: const TypePlain());
+
+    expect(result?.data, File('fixture/plain.json').readAsBytesSync());
+    expect(result?.filename, 'plain.json');
+    expect(
+      await loader.getData(
+        url: server.url('unknown.json'),
+        type: const TypePlain(),
+      ),
+      isNull,
+    );
+  });
+
+  test('the file name comes from Content-Disposition or the URL', () async {
+    final disposition = Uri.encodeQueryComponent(
+      'attachment; filename="fallback.json"; '
+      "filename*=UTF-8''%E6%97%A5%E6%9C%AC.json",
+    );
+    final filenames = {
+      server.url('plain.json?disposition=$disposition'): '日本.json',
+      server.url('plain.json?disposition=inline'): 'plain.json',
+      server.origin: null,
+      '${server.origin}/': null,
+    };
+
+    for (final MapEntry(key: url, value: filename) in filenames.entries) {
+      expect(await loader.load(url: url), LoadResult.load, reason: url);
+      final result = await loader.getData(url: url, type: const TypePlain());
+      expect(result?.filename, filename, reason: url);
+    }
+  });
+
+  test('concurrent loads of one URL share one download', () async {
+    final release = Completer<void>();
+    server.hold = release.future;
+    final url = server.url('plain.json');
+
+    final loads = Future.wait([
+      loader.load(url: url),
+      loader.loadAndDecrypt(url: url, type: const TypePlain()),
+    ]);
+    await server.waitForRequests(1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    release.complete();
+
+    final [load, decrypted] = await loads;
+    expect(load, LoadResult.load);
+    expect(
+      decrypted,
+      isA<LoaderSuccess>().having(
+        (result) => result.data,
+        'data',
+        File('fixture/plain.json').readAsBytesSync(),
+      ),
+    );
+    expect(server.requests, ['/plain.json']);
+  });
+
+  test('loaders with different clients download separately', () async {
+    final release = Completer<void>();
+    server.hold = release.future;
+    final url = server.url('plain.json');
+    final firstClient = http.Client();
+    addTearDown(firstClient.close);
+    final secondClient = http.Client();
+    addTearDown(secondClient.close);
+    final first = EncryptFileLoader.withExecutor(executor, client: firstClient);
+    addTearDown(first.close);
+    final second = EncryptFileLoader.withExecutor(
+      executor,
+      client: secondClient,
+    );
+    addTearDown(second.close);
+
+    final loads = Future.wait([first.load(url: url), second.load(url: url)]);
+    await server.waitForRequests(2);
+    release.complete();
+
+    expect(await loads, [LoadResult.load, LoadResult.load]);
+  });
+
+  test('a load after a failed download downloads again', () async {
+    final url = server.url('missing.json');
+
+    expect(await loader.load(url: url), LoadResult.failed);
+    expect(await loader.load(url: url), LoadResult.failed);
+    expect(server.requests, ['/missing.json', '/missing.json']);
+  });
+
+  test('a response that is not HTTP is a LoaderUrlError', () async {
+    final socketServer = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(socketServer.close);
+    socketServer.listen((socket) async {
+      socket.write('not an http response\r\n\r\n');
+      await socket.flush();
+      await socket.close();
+    });
+
+    expect(
+      await loader.loadAndDecrypt(
+        url: 'http://127.0.0.1:${socketServer.port}/plain.json',
+        type: const TypePlain(),
+      ),
+      isA<LoaderUrlError>(),
+    );
+  });
+
+  test('downloads use the injected client, which stays open', () async {
+    final requested = <Uri>[];
+    final client = _RecordingClient((request) async {
+      requested.add(request.url);
+      return http.Response.bytes(
+        utf8.encode('{"key": "value"}'),
+        200,
+        headers: {'content-disposition': 'attachment; filename="mock.json"'},
+      );
+    });
+    final mocked = EncryptFileLoader.withExecutor(executor, client: client);
+    addTearDown(mocked.close);
+
+    final result = await mocked.loadAndDecrypt(
+      url: 'https://example.com/data',
+      type: const TypePlain(),
+    );
+
+    expect(
+      result,
+      isA<LoaderSuccess>()
+          .having(
+            (result) => utf8.decode(result.data),
+            'text',
+            '{"key": "value"}',
+          )
+          .having((result) => result.filename, 'filename', 'mock.json'),
+    );
+    expect(requested, [Uri.parse('https://example.com/data')]);
+
+    await mocked.close();
+    expect(client.closed, isFalse);
+  });
+
+  test('without a client, a loader reuses its own client, and close closes '
+      'it', () async {
+    await loader.load(url: server.url('plain.json'));
+    await loader.load(url: server.url('plain.json?second'));
+
+    expect(server.clientPorts, hasLength(2));
+    expect(server.clientPorts.toSet(), hasLength(1));
+
+    await loader.close();
+    await server.waitForNoConnections();
+  });
+
+  test('a ClientException from the client is a LoaderUrlError', () async {
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      client: MockClient(
+        (request) async => throw http.ClientException('failed', request.url),
+      ),
+    );
+    addTearDown(mocked.close);
+
+    expect(
+      await mocked.loadAndDecrypt(
+        url: 'https://example.com/data',
+        type: const TypePlain(),
+      ),
+      isA<LoaderUrlError>(),
+    );
+  });
+
+  test('loadAndDecrypt maps responses to results', () async {
+    expect(
+      await loader.loadAndDecrypt(
+        url: server.url('plain.json'),
+        type: const TypePlain(),
+      ),
+      isA<LoaderSuccess>().having(
+        (result) => result.data,
+        'data',
+        File('fixture/plain.json').readAsBytesSync(),
+      ),
+    );
+    expect(
+      await loader.loadAndDecrypt(
+        url: server.url('missing.json'),
+        type: const TypePlain(),
+      ),
+      isA<LoaderFailed>(),
+    );
+
+    final closedServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final closedPort = closedServer.port;
+    await closedServer.close(force: true);
+    expect(
+      await loader.loadAndDecrypt(
+        url: 'http://127.0.0.1:$closedPort/plain.json',
+        type: const TypePlain(),
+      ),
+      isA<LoaderConnectionError>(),
+    );
+  });
+
+  test('loadAndDecrypt decrypts AES-CBC', () async {
+    final key = await AesCbcSecretKey.importRawKey(_aesCbcKey);
+
+    final result = await loader.loadAndDecrypt(
+      url: server.url('aes_cbc.json'),
+      type: TypeAesCbc(key: key, iv: Uint8List.fromList(_aesCbcIv)),
+      responseType: ResponseType.bodyText,
+    );
+
+    expect(
+      result,
+      isA<LoaderSuccess>().having(
+        (result) => utf8.decode(result.data),
+        'text',
+        'hello world',
+      ),
+    );
+  });
+
+  test('a bodyText response that is not an array of bytes is a '
+      'LoaderFormatError', () async {
+    final bodies = [
+      'not json',
+      '{"bytes": [1, 2]}',
+      '["1"]',
+      '[1.5]',
+      '[256]',
+      '[-1]',
+      '[1, null]',
+    ];
+    for (final body in bodies) {
+      final mocked = EncryptFileLoader.withExecutor(
+        executor,
+        client: MockClient((request) async => http.Response(body, 200)),
+      );
+      final url = 'https://example.com/${Uri.encodeComponent(body)}';
+
+      expect(
+        await mocked.loadAndDecrypt(
+          url: url,
+          type: const TypePlain(),
+          responseType: ResponseType.bodyText,
+        ),
+        isA<LoaderFormatError>(),
+        reason: body,
+      );
+      expect(
+        await mocked.getData(url: url, type: const TypePlain()),
+        isNull,
+        reason: body,
+      );
+      await mocked.close();
+    }
+  });
+
+  test('a bodyText response with bytes from 0 to 255 is stored', () async {
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      client: MockClient((request) async => http.Response('[0, 1, 255]', 200)),
+    );
+    addTearDown(mocked.close);
+
+    final result = await mocked.loadAndDecrypt(
+      url: 'https://example.com/bytes',
+      type: const TypePlain(),
+      responseType: ResponseType.bodyText,
+    );
+
+    expect(
+      result,
+      isA<LoaderSuccess>().having((result) => result.data, 'data', [0, 1, 255]),
+    );
+  });
+
+  test('a file that cannot be decrypted is a LoaderDecryptError', () async {
+    final url = server.url('aes_cbc.json');
+    final wrongKey = await AesCbcSecretKey.importRawKey(List.filled(16, 0));
+    final type = TypeAesCbc(key: wrongKey, iv: Uint8List.fromList(_aesCbcIv));
+
+    expect(
+      await loader.loadAndDecrypt(
+        url: url,
+        type: type,
+        responseType: ResponseType.bodyText,
+      ),
+      isA<LoaderDecryptError>()
+          .having((result) => result.error, 'error', isA<OperationError>())
+          .having((result) => result.stackTrace, 'stackTrace', isNotNull),
+    );
+    await expectLater(
+      loader.getData(url: url, type: type),
+      throwsA(isA<OperationError>()),
+    );
+  });
+
+  test('delete methods return the number of deleted rows', () async {
+    await loader.load(url: server.url('plain.json'), group: 'a');
+    await loader.load(
+      url: server.url('aes_cbc.json'),
+      group: 'a',
+      responseType: ResponseType.bodyText,
+    );
+    await loader.load(url: '${server.url('plain.json')}?b', group: 'b');
+
+    expect(await loader.deleteGroup('a'), 2);
+    expect(await loader.deleteAll(), 1);
+
+    await loader.load(url: server.url('plain.json'));
+    expect(
+      await loader.deleteOldFiles(
+        DateTime.now().add(const Duration(seconds: 1)),
+      ),
+      1,
+    );
+
+    await loader.vacuum();
+  });
+
+  test('loaders on one executor share its database, and leave it '
+      'open', () async {
+    final second = EncryptFileLoader.withExecutor(executor);
+
+    await loader.load(url: server.url('plain.json'));
+    expect(await second.load(url: server.url('plain.json')), LoadResult.cached);
+
+    await loader.close();
+    expect(await second.deleteAll(), 1);
+
+    await second.close();
+    expect(closeCounter.closeCount, 0);
+  });
+
+  test('a loader that was never used leaves its executor open', () async {
+    final counter = _CloseCounter();
+    final unused = NativeDatabase.memory().interceptWith(counter);
+
+    await EncryptFileLoader.withExecutor(unused).close();
+
+    expect(counter.closeCount, 0);
+    await unused.close();
+  });
+
+  test('a closed loader throws a StateError', () async {
+    final url = server.url('plain.json');
+    await loader.close();
+
+    await expectLater(loader.load(url: url), throwsStateError);
+    await expectLater(
+      loader.loadAndDecrypt(url: url, type: const TypePlain()),
+      throwsStateError,
+    );
+    await expectLater(
+      loader.getData(url: url, type: const TypePlain()),
+      throwsStateError,
+    );
+    await expectLater(loader.deleteAll(), throwsStateError);
+    await expectLater(loader.deleteGroup('a'), throwsStateError);
+    await expectLater(loader.deleteOldFiles(DateTime.now()), throwsStateError);
+    await expectLater(loader.vacuum(), throwsStateError);
+    expect(server.requests, isEmpty);
+
+    await loader.close();
+    expect(closeCounter.closeCount, 0);
+  });
+
+  test('close waits for the calls that are running', () async {
+    final release = Completer<void>();
+    server.hold = release.future;
+    final url = server.url('plain.json');
+    final load = loader.load(url: url);
+    await server.waitForRequests(1);
+
+    var closed = false;
+    final closing = loader.close().then((_) => closed = true);
+    await expectLater(loader.load(url: url), throwsStateError);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(closed, isFalse);
+
+    release.complete();
+    expect(await load, LoadResult.load);
+    await closing;
+    expect(closed, isTrue);
+  });
+
+  test('a loader that is garbage collected without close releases its '
+      'database', () async {
+    final recorder = _OpenRecorder();
+    final recorded = NativeDatabase.memory().interceptWith(recorder);
+    addTearDown(recorded.close);
+
+    await _useAndDrop(recorded);
+    await _collectGarbage();
+
+    final second = EncryptFileLoader.withExecutor(recorded);
+    addTearDown(second.close);
+    await second.deleteAll();
+    expect(recorder.users, hasLength(2));
+  });
+
+  test('loaders on one executor print no drift warning', () async {
+    final printed = <String>[];
+    final originalPrint = driftRuntimeOptions.debugPrint;
+    driftRuntimeOptions.debugPrint = printed.add;
+    addTearDown(() {
+      driftRuntimeOptions.debugPrint = originalPrint;
+    });
+
+    final shared = NativeDatabase.memory();
+    final first = EncryptFileLoader.withExecutor(shared);
+    final second = EncryptFileLoader.withExecutor(shared);
+    await first.deleteAll();
+    await second.deleteAll();
+    await first.close();
+    await second.close();
+    await shared.close();
+
+    expect(printed.where((line) => line.contains('WARNING (drift)')), isEmpty);
+  });
+
+  test('an executor without a busy timeout gets one, and an executor with one '
+      'keeps it', () async {
+    final plain = NativeDatabase.memory();
+    addTearDown(plain.close);
+    final configured = NativeDatabase.memory(
+      setup: (database) => database.execute('PRAGMA busy_timeout = 1234;'),
+    );
+    addTearDown(configured.close);
+
+    for (final executor in [plain, configured]) {
+      final loader = EncryptFileLoader.withExecutor(executor);
+      await loader.deleteAll();
+      await loader.close();
+    }
+
+    expect(await _busyTimeout(plain), 5000);
+    expect(await _busyTimeout(configured), 1234);
+  });
+
+  test('the name must consist of letters, digits and underscores', () async {
+    for (final name in ['', 'a/b', 'a.b', 'a-b']) {
+      expect(
+        () => EncryptFileLoader(name: name),
+        throwsArgumentError,
+        reason: name,
+      );
+    }
+    await EncryptFileLoader(name: 'Az_09').close();
+  });
+}
+
+/// The busy timeout of [executor], in milliseconds.
+Future<Object?> _busyTimeout(QueryExecutor executor) async {
+  final rows = await executor.runSelect('PRAGMA busy_timeout;', const []);
+  return rows.single['timeout'];
+}
+
+/// Uses a loader on [executor], and drops it without closing it.
+Future<void> _useAndDrop(QueryExecutor executor) async {
+  await EncryptFileLoader.withExecutor(executor).deleteAll();
+}
+
+/// Collects garbage until the objects that are unreachable now have been
+/// collected, and lets their finalizers run.
+Future<void> _collectGarbage() async {
+  final barrier = reachabilityBarrier;
+  final garbage = <List<int>>[];
+  while (reachabilityBarrier < barrier + 2) {
+    garbage.add(List<int>.filled(1 << 16, 0));
+    if (garbage.length > 32) {
+      garbage.clear();
+    }
+    await Future<void>.delayed(Duration.zero);
+  }
+  for (var i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+/// A local HTTP server that serves the files in `fixture/`, and records the
+/// paths it was asked for.
+class _FixtureServer {
+  _FixtureServer._(this._server);
+
+  final HttpServer _server;
+
+  /// The paths of the requests, in order.
+  final List<String> requests = [];
+
+  /// The ports of the clients of the requests, in order.
+  final List<int> clientPorts = [];
+
+  /// When set, responses wait for this future.
+  Future<void>? hold;
+
+  static Future<_FixtureServer> start() async {
+    final server = _FixtureServer._(
+      await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    );
+    server._server.listen(server._handle);
+    return server;
+  }
+
+  /// The URL of this server, without a path.
+  String get origin => 'http://${_server.address.host}:${_server.port}';
+
+  /// The URL of [path] on this server.
+  String url(String path) => '$origin/$path';
+
+  /// Completes once the server has received [count] requests.
+  Future<void> waitForRequests(int count) async {
+    while (requests.length < count) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  /// Completes once no client is connected to the server.
+  Future<void> waitForNoConnections() async {
+    while (_server.connectionsInfo().total > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  Future<void> close() => _server.close(force: true);
+
+  /// Serves `fixture/plain.json` for `/`, and the file at the path otherwise.
+  /// A `disposition` query parameter becomes the `Content-Disposition` header.
+  Future<void> _handle(HttpRequest request) async {
+    requests.add(request.uri.path);
+    clientPorts.add(request.connectionInfo!.remotePort);
+    await hold;
+    final path = request.uri.path == '/' ? '/plain.json' : request.uri.path;
+    final file = File('fixture$path');
+    final disposition = request.uri.queryParameters['disposition'];
+    if (disposition != null) {
+      request.response.headers.set('Content-Disposition', disposition);
+    }
+    if (file.existsSync()) {
+      request.response.add(await file.readAsBytes());
+    } else {
+      request.response.statusCode = HttpStatus.notFound;
+    }
+    await request.response.close();
+  }
+}
+
+/// A [MockClient] that records whether it was closed.
+class _RecordingClient extends MockClient {
+  _RecordingClient(super.fn);
+
+  bool closed = false;
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
+}
+
+/// Counts how often the executor is closed.
+class _CloseCounter extends QueryInterceptor {
+  int closeCount = 0;
+
+  @override
+  Future<void> close(QueryExecutor inner) {
+    closeCount++;
+    return inner.close();
+  }
+}
+
+/// Records the databases that use the executor.
+class _OpenRecorder extends QueryInterceptor {
+  final Set<QueryExecutorUser> users = {};
+
+  @override
+  Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {
+    users.add(user);
+    return executor.ensureOpen(user);
+  }
+}

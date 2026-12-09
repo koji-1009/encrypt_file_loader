@@ -1,0 +1,52 @@
+name: Analyze
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: koji-1009/setup-flutter@8f106e1c7792616749847d16dc855d5e5b7c655c # v1.4.3
+      # Also resolves example/, which flutter analyze checks too.
+      - run: flutter pub get
+      - run: flutter analyze
+
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: koji-1009/setup-flutter@8f106e1c7792616749847d16dc855d5e5b7c655c # v1.4.3
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart run dapper --set-exit-if-changed .
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: koji-1009/setup-flutter@8f106e1c7792616749847d16dc855d5e5b7c655c # v1.4.3
+      - run: flutter test --coverage
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/lcov.info
+
+  publish-dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: koji-1009/setup-flutter@8f106e1c7792616749847d16dc855d5e5b7c655c # v1.4.3
+      - run: flutter pub publish --dry-run
