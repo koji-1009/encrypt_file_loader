@@ -1,26 +1,66 @@
 # encrypt_file_loader
 
-encrypt_file_loader downloads and saves the encrypted file. It can then set the key and decrypt the file.
-
-Decrypt using [webcrypto](https://pub.dev/packages/webcrypto).
-The DB is created by [drift](https://pub.dev/packages/drift). If you want to use web support, check the following [link](https://drift.simonbinder.eu/web/).
+encrypt_file_loader downloads encrypted files, caches them in a [drift](https://pub.dev/packages/drift) database, and decrypts them with [webcrypto](https://pub.dev/packages/webcrypto). It runs on Android, iOS, macOS, Linux, Windows and the web.
 
 ## Usage
 
 ```dart
+import 'package:encrypt_file_loader/encrypt_file_loader.dart';
+
 final loader = EncryptFileLoader();
 
+final key = await AesCbcSecretKey.importRawKey(rawKey);
 final result = await loader.loadAndDecrypt(
-  url: 'https://example.com/file.json',
+  url: 'https://example.com/file.bin',
   type: TypeAesCbc(key: key, iv: iv),
 );
-if (result case LoaderSuccess(:final data)) {
+if (result case LoaderSuccess(:final data, :final filename)) {
   // Use the decrypted data.
 }
 
 // When the loader is no longer needed:
 await loader.close();
 ```
+
+The first call for a URL downloads the file and caches it without decrypting it, and every call decrypts the cached file. The package exports webcrypto, so its key classes need no other import.
+
+## Encryption
+
+`type` tells how the file is decrypted:
+
+| `type`                                                         | Decrypted with                                                                     |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `TypePlain()`                                                  | Nothing: the file isn't encrypted                                                  |
+| `TypeAesCbc(key:, iv:)`                                        | `AesCbcSecretKey.decryptBytes`                                                     |
+| `TypeAesCtr(key:, counter:, length:)`                          | `AesCtrSecretKey.decryptBytes`                                                     |
+| `TypeAesGcm(key:, iv:, authTag:, additionalData:, tagLength:)` | `AesGcmSecretKey.decryptBytes`, after `authTag`, if given, is appended to the file |
+| `TypeRsaOaep(key:, label:)`                                    | `RsaOaepPrivateKey.decryptBytes`                                                   |
+
+By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText`.
+
+## Results
+
+`loadAndDecrypt` returns one of these results:
+
+| Result                  | Meaning                                                                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LoaderSuccess`         | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                                       |
+| `LoaderDecryptError`    | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                                  |
+| `LoaderFailed`          | The server responded with a status other than 200.                                                                                                                                         |
+| `LoaderConnectionError` | No response was received, for example because the server couldn't be reached. On the web, every `ClientException` of package:http, such as a blocked cross-origin request, is this result. |
+| `LoaderUrlError`        | On other platforms, a `ClientException` of package:http that isn't a `SocketException`, for example because the response wasn't valid HTTP.                                                |
+| `LoaderFormatError`     | A `FormatException`, for example because a response read with `ResponseType.bodyText` isn't a JSON array of integers from 0 to 255.                                                        |
+| `LoaderEmpty`           | The file was loaded, but it was deleted from the cache before it was read.                                                                                                                 |
+
+Only files that were downloaded are cached, so the next call for a URL whose download failed downloads it again.
+
+## Managing the cache
+
+* `load` downloads and caches a file without decrypting it. It returns `LoadResult.cached` if the file was cached already, `LoadResult.load` if it was downloaded, and otherwise the failure that matches one of the results above.
+* `getData` decrypts a cached file, or returns `null` if the file isn't cached. Where `loadAndDecrypt` returns a `LoaderDecryptError`, `getData` throws the error.
+* The file name comes from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. It is only the part after the last `/` or `\`, and `null` if that is empty.
+* Each file is stored with the `group` of the call that downloaded it, `'no_group'` by default. `deleteGroup` deletes the files of a group, `deleteOldFiles` the files cached at or before a time, and `deleteAll` every file. Each returns how many files it deleted.
+* `vacuum` rebuilds the database file to take as little disk space as possible.
 
 ## Lifecycle
 
@@ -47,7 +87,7 @@ final loader = EncryptFileLoader(
 );
 ```
 
-The default directory is meant for caches of downloaded files, and the operating system may clear it to free up space. To keep the cache, pass another directory, such as `getApplicationSupportDirectory` from [path_provider](https://pub.dev/packages/path_provider).
+The operating system may clear the default directory to free up space. To keep the cache, pass another directory, such as `getApplicationSupportDirectory` from [path_provider](https://pub.dev/packages/path_provider).
 
 On Android, iOS, macOS, Linux and Windows, loaders whose `name` and `databaseDirectory` give the same file share one database, whichever functions they pass as `databaseDirectory`. On the web, loaders with the same `name` share one database. They must use the same `sqlite3Wasm` and `driftWorker`, or the methods of the later loaders throw a `StateError`.
 
@@ -111,13 +151,11 @@ client.close();
 * The loader doesn't close the client: close it yourself when no loader uses it anymore.
 * Without `client`, the loader creates its own client, uses it for all of its downloads, and closes it in `close()`.
 * The client isn't part of the database settings, so loaders that share a database can use different clients.
-* Loads of the same URL that run at the same time, on loaders that share a database and use the same client, share one download. Each loader that you create without `client` has its own client, so its loads share downloads only with each other.
+* Loads of the same URL that run at the same time, on loaders that share a database and use the same client, share one download, which stores the file with the `responseType` and `group` of the call that started it. Each loader that you create without `client` has its own client, so its loads share downloads only with each other.
 
 ## Web
 
-If you want to run on the web, you need to read [drift web doc](https://drift.simonbinder.eu/platforms/web/). Especially when using wasm, refer to [Getting started](https://drift.simonbinder.eu/platforms/web/#getting-started).
-Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass their URLs as `sqlite3Wasm` and `driftWorker`.
-There is a sample that works on the web in the example directory, and `example/web` has working copies of both files.
+Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass their URLs as `sqlite3Wasm` and `driftWorker`. `example/web` has copies of both files, and the [drift web documentation](https://drift.simonbinder.eu/platforms/web/#getting-started) describes how to get them.
 
 ## Migrating from 5.x
 
@@ -126,6 +164,7 @@ There is a sample that works on the web in the example directory, and `example/w
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing. Switches over `LoaderResult` that list every class must add it.
 * Failures that 5.x threw as a `ClientException` of package:http are results now. On the web, where the browser reports every failure to get a response that way, they are a `LoaderConnectionError`. On other platforms, they are a `LoaderUrlError`, for example when the response isn't valid HTTP.
 * With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `LoaderFormatError`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits.
+* The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, and a file name is only the part after the last `/` or `\`.
 * On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
 * The cache that 4.x stored in IndexedDB on the web is no longer imported, so those files are downloaded again.
 * `sqlite3_flutter_libs` is no longer used: SQLite comes from the build hooks of sqlite3 3.x.
