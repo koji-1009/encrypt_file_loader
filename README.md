@@ -127,6 +127,5 @@ There is a sample that works on the web in the example directory, and `example/w
 * Failures that 5.x threw as a `ClientException` of package:http are results now. On the web, where the browser reports every failure to get a response that way, they are a `LoaderConnectionError`. On other platforms, they are a `LoaderUrlError`, for example when the response isn't valid HTTP.
 * With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `LoaderFormatError`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits.
 * On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
-* The cache that 4.x stored in IndexedDB on the web is no longer imported, so those files are downloaded again.
 * `sqlite3_flutter_libs` is no longer used: SQLite comes from the build hooks of sqlite3 3.x.
 * On Android, iOS, macOS, Linux and Windows, the database now runs in a background isolate.
