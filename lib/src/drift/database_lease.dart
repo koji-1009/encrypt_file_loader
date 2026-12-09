@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:encrypt_file_loader/src/drift/filename.dart';
 import 'package:encrypt_file_loader/src/drift/open_connection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -191,7 +191,7 @@ SharedDatabase _claimLocation(DatabaseLocation location) {
     settings: location.settings,
     open: () async {
       await previousClose;
-      return Database(location.open());
+      return _newDatabase(location.open());
     },
     closeUnopened: () async {
       await previousClose;
@@ -217,13 +217,32 @@ SharedDatabase _claimLocation(DatabaseLocation location) {
 SharedDatabase _claimExecutor(QueryExecutor executor) {
   final shared = _byExecutor[executor] ??= SharedDatabase._(
     settings: null,
-    open: () async => Database(executor.interceptWith(_LeaveOpen())),
+    open: () async => _newDatabase(executor.interceptWith(_LeaveOpen())),
     closeUnopened: () async {},
     onUnused: (_) {
       _byExecutor.remove(executor);
     },
   );
   return shared._addClaim();
+}
+
+/// Creates a database on [executor], without drift's warning about databases
+/// of the same class.
+///
+/// drift warns because two databases that run queries on one executor corrupt
+/// it. Leases never do that: a package-managed database gets its own executor,
+/// and a new database on an injected executor is created only after every
+/// lease of the previous one has been released, so none of its queries is
+/// running. Databases on different executors, which drift also warns about,
+/// are expected.
+Database _newDatabase(QueryExecutor executor) {
+  final dontWarn = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  try {
+    return Database(executor);
+  } finally {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = dontWarn;
+  }
 }
 
 /// Leaves the executor open when the database on it is closed.

@@ -364,6 +364,25 @@ void main() {
     expect(printed.where((line) => line.contains('WARNING (drift)')), isEmpty);
   });
 
+  test('an executor without a busy timeout gets one, and an executor with one '
+      'keeps it', () async {
+    final plain = NativeDatabase.memory();
+    addTearDown(plain.close);
+    final configured = NativeDatabase.memory(
+      setup: (database) => database.execute('PRAGMA busy_timeout = 1234;'),
+    );
+    addTearDown(configured.close);
+
+    for (final executor in [plain, configured]) {
+      final loader = EncryptFileLoader.withExecutor(executor);
+      await loader.deleteAll();
+      await loader.close();
+    }
+
+    expect(await _busyTimeout(plain), 5000);
+    expect(await _busyTimeout(configured), 1234);
+  });
+
   test('the name must consist of letters, digits and underscores', () async {
     for (final name in ['', 'a/b', 'a.b', 'a-b']) {
       expect(
@@ -374,6 +393,12 @@ void main() {
     }
     await EncryptFileLoader(name: 'Az_09').close();
   });
+}
+
+/// The busy timeout of [executor], in milliseconds.
+Future<Object?> _busyTimeout(QueryExecutor executor) async {
+  final rows = await executor.runSelect('PRAGMA busy_timeout;', const []);
+  return rows.single['timeout'];
 }
 
 /// Uses a loader on [executor], and drops it without closing it.

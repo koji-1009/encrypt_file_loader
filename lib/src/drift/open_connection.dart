@@ -2,6 +2,8 @@ import 'dart:io' show Directory, Platform;
 
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:encrypt_file_loader/src/drift/filename.dart'
+    show setBusyTimeout;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// Settings of a database that the package opens itself.
@@ -64,7 +66,12 @@ Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
     settings: null,
     open: () => driftDatabase(
       name: name,
-      native: DriftNativeOptions(databasePath: () async => path),
+      native: DriftNativeOptions(
+        databasePath: () async => path,
+        // Runs in drift's background isolate as soon as the connection is
+        // opened, before drift reads the schema version.
+        setup: (database) => database.execute(setBusyTimeout),
+      ),
     ),
   );
 }

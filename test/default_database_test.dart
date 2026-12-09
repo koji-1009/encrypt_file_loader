@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show OpeningDetails, QueryExecutor, QueryExecutorUser, driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -13,6 +16,19 @@ class _FakePathProvider extends PathProviderPlatform {
 
   @override
   Future<String?> getTemporaryPath() async => _temporaryPath;
+}
+
+/// Opens a connection to a database that a loader has created, without
+/// changing the database.
+class _ExistingDatabase implements QueryExecutorUser {
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  Future<void> beforeOpen(
+    QueryExecutor executor,
+    OpeningDetails details,
+  ) async {}
 }
 
 /// Serves the files in `fixture/` on a local port.
@@ -144,5 +160,61 @@ void main() {
     await second.close();
 
     expect(printed.where((line) => line.contains('WARNING (drift)')), isEmpty);
+  });
+
+  test('loaders of different databases print no drift warning', () async {
+    final printed = <String>[];
+    final originalPrint = driftRuntimeOptions.debugPrint;
+    driftRuntimeOptions.debugPrint = printed.add;
+    addTearDown(() {
+      driftRuntimeOptions.debugPrint = originalPrint;
+    });
+
+    final first = EncryptFileLoader(name: 'first');
+    final second = EncryptFileLoader(name: 'second');
+    await first.deleteAll();
+    await second.deleteAll();
+    await first.close();
+    await second.close();
+
+    expect(printed.where((line) => line.contains('WARNING (drift)')), isEmpty);
+    expect(driftRuntimeOptions.dontWarnAboutMultipleDatabases, isFalse);
+  });
+
+  test('a loader waits for the locks of other connections, also while it '
+      'opens the database', () async {
+    final directory = await temporary.createTemp('locked');
+    Future<Directory> lockedDirectory() async => directory;
+    final first = EncryptFileLoader(
+      name: 'locked',
+      databaseDirectory: lockedDirectory,
+    );
+    await first.deleteAll();
+    await first.close();
+
+    final other = NativeDatabase(databaseFile(directory, 'locked'));
+    addTearDown(other.close);
+    await other.ensureOpen(_ExistingDatabase());
+    await other.runCustom('PRAGMA busy_timeout = 5000;');
+    await other.runCustom('BEGIN EXCLUSIVE;');
+
+    final second = EncryptFileLoader(
+      name: 'locked',
+      databaseDirectory: lockedDirectory,
+    );
+    addTearDown(second.close);
+    final load = second.load(url: url('plain.json'));
+    var settled = false;
+    unawaited(
+      load.then<void>(
+        (_) => settled = true,
+        onError: (Object _) => settled = true,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(settled, isFalse);
+
+    await other.runCustom('COMMIT;');
+    expect(await load, LoadResult.load);
   });
 }

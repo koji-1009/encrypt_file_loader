@@ -2,6 +2,10 @@ import 'package:drift/drift.dart';
 
 part 'filename.g.dart';
 
+/// The statement that makes a connection wait up to 5 seconds for the locks
+/// that other connections hold on the same database file.
+const setBusyTimeout = 'PRAGMA busy_timeout = 5000;';
+
 /// Cache file's table
 class Caches extends Table {
   /// primary key
@@ -32,6 +36,27 @@ class Database extends _$Database {
 
   @override
   int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (migrator) async {
+      await _waitForLocks();
+      await migrator.createAll();
+    },
+    beforeOpen: (_) => _waitForLocks(),
+  );
+
+  /// Makes the connection wait for the locks of other connections, unless it
+  /// has a busy timeout already.
+  ///
+  /// A connection that the package opens gets one before drift reads its
+  /// schema version, and an executor that the app passes may have its own.
+  Future<void> _waitForLocks() async {
+    final current = await customSelect('PRAGMA busy_timeout;').getSingle();
+    if (current.read<int>('timeout') == 0) {
+      await customStatement(setBusyTimeout);
+    }
+  }
 
   /// Insert cache file, or replace the cached file of the same URL.
   Future<int> insertCache(CachesCompanion entry) =>

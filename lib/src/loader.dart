@@ -44,6 +44,10 @@ class EncryptFileLoader {
   /// meant for caches of downloaded files, and the operating system may clear
   /// it to free up space.
   ///
+  /// The connection waits up to 5 seconds for the locks that other
+  /// connections hold on the same file, such as the connections of loaders in
+  /// other isolates.
+  ///
   /// On the web, [name] is the name of the database in the browser's storage,
   /// and the database is opened with the SQLite WebAssembly module at
   /// [sqlite3Wasm] and the drift worker at [driftWorker], which default to
@@ -89,6 +93,13 @@ class EncryptFileLoader {
   /// are closed. The loader creates its own table in [executor], so don't use
   /// [executor] for another drift database: drift runs the migrations of a
   /// database only when its executor is opened.
+  ///
+  /// When the loader opens [executor], it makes [executor] wait up to 5
+  /// seconds for the locks of other connections to the same file, unless
+  /// [executor] already has a busy timeout. drift reads the schema version
+  /// before that, so if other connections may lock the file while [executor]
+  /// opens, set the timeout when you create [executor], for example with
+  /// `PRAGMA busy_timeout` in its `setup`.
   ///
   /// Files are downloaded with `client`, which the loader doesn't close. If
   /// `client` is `null`, the loader creates its own client, and closes it in

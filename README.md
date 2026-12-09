@@ -29,8 +29,7 @@ await loader.close();
 * `close()` waits for the loader's calls that are running, and then closes the loader. The database is closed when the last loader that shares it is closed.
 * After `close()`, the other methods of the loader throw a `StateError`, and calling `close()` again returns the result of the first call. Create a new loader to use the cache again.
 * A loader that is garbage collected without `close()` is closed by a finalizer. Dart doesn't guarantee that finalizers run, so call `close()` when a loader is no longer needed.
-* Loaders in different isolates don't share a connection. To share one database across isolates, see [Using your own drift executor](#using-your-own-drift-executor).
-* In debug builds, drift prints a warning when loaders use different databases at the same time. They use separate connections, so the warning is expected in that case.
+* Loaders in different isolates use separate connections. A connection that a loader opens waits up to 5 seconds for the locks that other connections hold on the same file, so these loaders can use one database at the same time. To share one connection across isolates instead, see [Using your own drift executor](#using-your-own-drift-executor).
 
 ## Configuring the database
 
@@ -77,9 +76,11 @@ import 'package:path_provider/path_provider.dart';
 
 final executor = driftDatabase(
   name: 'encrypt_file_loader',
-  native: const DriftNativeOptions(
+  native: DriftNativeOptions(
     databaseDirectory: getTemporaryDirectory,
     shareAcrossIsolates: true,
+    // Wait up to 5 seconds for the locks of other connections to the file.
+    setup: (database) => database.execute('PRAGMA busy_timeout = 5000;'),
   ),
   web: DriftWebOptions(
     sqlite3Wasm: Uri.parse('sqlite3.wasm'),
@@ -92,7 +93,7 @@ final loader = EncryptFileLoader.withExecutor(executor);
 * Loaders created with the same executor object share its database.
 * The loader doesn't close the executor: close it after the loaders that use it are closed.
 * Don't use the executor for another drift database: the loader creates its own table in it, and drift runs the migrations of a database only when its executor is opened.
-* Don't open the same database file with both `EncryptFileLoader()` and `EncryptFileLoader.withExecutor`: that opens two connections to one file, which is not supported.
+* When the loader opens the executor, it makes the executor wait up to 5 seconds for the locks of other connections to the same file, unless the executor already has a busy timeout. drift reads the schema version before that, so if other connections, such as one that `EncryptFileLoader()` opens, may lock the file, set the timeout in `setup`, as in the example above.
 
 ## Using your own HTTP client
 
