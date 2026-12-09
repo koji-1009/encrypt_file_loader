@@ -90,18 +90,61 @@ void main() {
     }
   });
 
-  test('concurrent loads of one URL both succeed', () async {
+  test('concurrent loads of one URL share one download', () async {
     final release = Completer<void>();
     server.hold = release.future;
     final url = server.url('plain.json');
 
-    final loads = Future.wait([loader.load(url: url), loader.load(url: url)]);
+    final loads = Future.wait([
+      loader.load(url: url),
+      loader.loadAndDecrypt(url: url, type: const TypePlain()),
+    ]);
+    await server.waitForRequests(1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    release.complete();
+
+    final [load, decrypted] = await loads;
+    expect(load, LoadResult.load);
+    expect(
+      decrypted,
+      isA<LoaderSuccess>().having(
+        (result) => result.data,
+        'data',
+        File('fixture/plain.json').readAsBytesSync(),
+      ),
+    );
+    expect(server.requests, ['/plain.json']);
+  });
+
+  test('loaders with different clients download separately', () async {
+    final release = Completer<void>();
+    server.hold = release.future;
+    final url = server.url('plain.json');
+    final firstClient = http.Client();
+    addTearDown(firstClient.close);
+    final secondClient = http.Client();
+    addTearDown(secondClient.close);
+    final first = EncryptFileLoader.withExecutor(executor, client: firstClient);
+    addTearDown(first.close);
+    final second = EncryptFileLoader.withExecutor(
+      executor,
+      client: secondClient,
+    );
+    addTearDown(second.close);
+
+    final loads = Future.wait([first.load(url: url), second.load(url: url)]);
     await server.waitForRequests(2);
     release.complete();
 
     expect(await loads, [LoadResult.load, LoadResult.load]);
-    final result = await loader.getData(url: url, type: const TypePlain());
-    expect(result?.data, File('fixture/plain.json').readAsBytesSync());
+  });
+
+  test('a load after a failed download downloads again', () async {
+    final url = server.url('missing.json');
+
+    expect(await loader.load(url: url), LoadResult.failed);
+    expect(await loader.load(url: url), LoadResult.failed);
+    expect(server.requests, ['/missing.json', '/missing.json']);
   });
 
   test('a response that is not HTTP is a LoaderUrlError', () async {

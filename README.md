@@ -111,6 +111,7 @@ client.close();
 * The loader doesn't close the client: close it yourself when no loader uses it anymore.
 * Without `client`, the loader creates its own client, uses it for all of its downloads, and closes it in `close()`.
 * The client isn't part of the database settings, so loaders that share a database can use different clients.
+* Loads of the same URL that run at the same time, on loaders that share a database and use the same client, share one download. Each loader that you create without `client` has its own client, so its loads share downloads only with each other.
 
 ## Web
 

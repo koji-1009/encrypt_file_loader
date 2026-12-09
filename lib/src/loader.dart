@@ -163,6 +163,11 @@ class EncryptFileLoader {
   ///
   /// The file name is taken from the `Content-Disposition` header of the
   /// response, or else from the last segment of the URL's path.
+  ///
+  /// Calls for the same [url] that run at the same time, on loaders that
+  /// share a database and download with the same client, share one download
+  /// and its result. The file is stored with the [responseType] and [group]
+  /// of the call that started the download.
   Future<LoadResult> load({
     required String url,
     ResponseType responseType = ResponseType.bodyBytes,
@@ -183,9 +188,30 @@ class EncryptFileLoader {
       return LoadResult.cached;
     }
 
+    final client = _resources.client;
+    return shared.join(
+      (url, client),
+      () => _download(
+        database,
+        client,
+        url: url,
+        responseType: responseType,
+        group: group,
+      ),
+    );
+  }
+
+  /// Downloads the file at [url] with [client], and stores it in [database].
+  static Future<LoadResult> _download(
+    Database database,
+    http.Client client, {
+    required String url,
+    required ResponseType responseType,
+    required String group,
+  }) async {
     try {
       final uri = Uri.parse(url);
-      final response = await _resources.client.get(uri);
+      final response = await client.get(uri);
       if (response.statusCode != 200) {
         return LoadResult.failed;
       }

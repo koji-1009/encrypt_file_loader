@@ -141,8 +141,31 @@ final class SharedDatabase {
   int _claims = 0;
   Future<Database>? _database;
 
+  /// The operations that are running on the database, by key.
+  final _running = <Object, Future<Object?>>{};
+
   /// The database, opened when it is first used.
   Future<Database> get database => _database ??= _open();
+
+  /// Joins the operation with [key] that is running on the database, or else
+  /// runs [start] as that operation.
+  ///
+  /// Loaders use this to share one download of a file instead of downloading
+  /// it once for each call.
+  Future<T> join<T>(Object key, Future<T> Function() start) {
+    if (_running[key] case final Future<T> running) {
+      return running;
+    }
+
+    final started = start();
+    _running[key] = started;
+    started.whenComplete(() {
+      if (identical(_running[key], started)) {
+        _running.remove(key);
+      }
+    }).ignore();
+    return started;
+  }
 
   SharedDatabase _addClaim() {
     _claims++;
