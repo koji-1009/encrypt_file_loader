@@ -37,7 +37,7 @@ String? filenameFromContentDisposition(String value) {
         plain ??= parameter;
     }
   }
-  return _lastPathComponent(extended) ?? _lastPathComponent(plain);
+  return lastPathComponent(extended) ?? lastPathComponent(plain);
 }
 
 String? _decodeExtendedValue(String value) {
@@ -59,7 +59,7 @@ String? _decodeExtendedValue(String value) {
 
 /// The part of [path] after its last `/` or `\`, without surrounding white
 /// space, or `null` if that is empty.
-String? _lastPathComponent(String? path) {
+String? lastPathComponent(String? path) {
   if (path == null) {
     return null;
   }

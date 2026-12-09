@@ -90,6 +90,24 @@ void main() {
     }
   });
 
+  test('a file name from the URL is the last component of its decoded '
+      'path', () async {
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      client: MockClient((request) async => http.Response('', 200)),
+    );
+    addTearDown(mocked.close);
+
+    for (final url in [
+      'https://example.com/dir%2F..%2Fname.json',
+      'https://example.com/dir%5Cname.json',
+    ]) {
+      expect(await mocked.load(url: url), LoadResult.load, reason: url);
+      final result = await mocked.getData(url: url, type: const TypePlain());
+      expect(result?.filename, 'name.json', reason: url);
+    }
+  });
+
   test('concurrent loads of one URL share one download', () async {
     final release = Completer<void>();
     server.hold = release.future;

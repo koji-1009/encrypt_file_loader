@@ -322,12 +322,8 @@ String? _filename(http.Response response, Uri uri) {
       return filename;
     }
   }
-
-  final segments = uri.pathSegments;
-  if (segments.isEmpty || segments.last.isEmpty) {
-    return null;
-  }
-  return segments.last;
+  // A decoded path segment can contain `/` or `\`.
+  return lastPathComponent(uri.pathSegments.lastOrNull);
 }
 
 extension on CryptoType {
