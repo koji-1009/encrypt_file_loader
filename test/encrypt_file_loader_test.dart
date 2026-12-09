@@ -1,10 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' show reachabilityBarrier;
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
+    show
+        ApplyInterceptor,
+        QueryExecutor,
+        QueryExecutorUser,
+        QueryInterceptor,
+        driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,23 +27,22 @@ const _aesCbcIv = [
   228, 101, 195, 225, 18, 252, 192, 222,
 ];
 
-Future<Directory> _systemTemp() async => Directory.systemTemp;
-
 void main() {
   late _FixtureServer server;
   late _CloseCounter closeCounter;
+  late QueryExecutor executor;
   late EncryptFileLoader loader;
 
   setUp(() async {
     server = await _FixtureServer.start();
     closeCounter = _CloseCounter();
-    loader = EncryptFileLoader.withExecutor(
-      NativeDatabase.memory().interceptWith(closeCounter),
-    );
+    executor = NativeDatabase.memory().interceptWith(closeCounter);
+    loader = EncryptFileLoader.withExecutor(executor);
   });
 
   tearDown(() async {
     await loader.close();
+    await executor.close();
     await server.close();
   });
 
@@ -130,10 +135,7 @@ void main() {
         headers: {'content-disposition': 'attachment; filename="mock.json"'},
       );
     });
-    final mocked = EncryptFileLoader.withExecutor(
-      NativeDatabase.memory(),
-      client: client,
-    );
+    final mocked = EncryptFileLoader.withExecutor(executor, client: client);
     addTearDown(mocked.close);
 
     final result = await mocked.loadAndDecrypt(
@@ -157,9 +159,21 @@ void main() {
     expect(client.closed, isFalse);
   });
 
+  test('without a client, a loader reuses its own client, and close closes '
+      'it', () async {
+    await loader.load(url: server.url('plain.json'));
+    await loader.load(url: server.url('plain.json?second'));
+
+    expect(server.clientPorts, hasLength(2));
+    expect(server.clientPorts.toSet(), hasLength(1));
+
+    await loader.close();
+    await server.waitForNoConnections();
+  });
+
   test('a ClientException from the client is a LoaderUrlError', () async {
     final mocked = EncryptFileLoader.withExecutor(
-      NativeDatabase.memory(),
+      executor,
       client: MockClient(
         (request) async => throw http.ClientException('failed', request.url),
       ),
@@ -249,32 +263,28 @@ void main() {
     await loader.vacuum();
   });
 
-  test('loaders on one executor share it, and close it once', () async {
-    final counter = _CloseCounter();
-    final executor = NativeDatabase.memory().interceptWith(counter);
-    final first = EncryptFileLoader.withExecutor(executor);
+  test('loaders on one executor share its database, and leave it '
+      'open', () async {
     final second = EncryptFileLoader.withExecutor(executor);
 
-    await first.load(url: server.url('plain.json'));
+    await loader.load(url: server.url('plain.json'));
     expect(await second.load(url: server.url('plain.json')), LoadResult.cached);
 
-    await first.close();
-    expect(counter.closeCount, 0);
+    await loader.close();
     expect(await second.deleteAll(), 1);
 
     await second.close();
-    expect(counter.closeCount, 1);
+    expect(closeCounter.closeCount, 0);
   });
 
-  test('closing an unused loader closes its executor', () async {
+  test('a loader that was never used leaves its executor open', () async {
     final counter = _CloseCounter();
-    final unused = EncryptFileLoader.withExecutor(
-      NativeDatabase.memory().interceptWith(counter),
-    );
+    final unused = NativeDatabase.memory().interceptWith(counter);
 
+    await EncryptFileLoader.withExecutor(unused).close();
+
+    expect(counter.closeCount, 0);
     await unused.close();
-
-    expect(counter.closeCount, 1);
   });
 
   test('a closed loader throws a StateError', () async {
@@ -297,7 +307,41 @@ void main() {
     expect(server.requests, isEmpty);
 
     await loader.close();
-    expect(closeCounter.closeCount, 1);
+    expect(closeCounter.closeCount, 0);
+  });
+
+  test('close waits for the calls that are running', () async {
+    final release = Completer<void>();
+    server.hold = release.future;
+    final url = server.url('plain.json');
+    final load = loader.load(url: url);
+    await server.waitForRequests(1);
+
+    var closed = false;
+    final closing = loader.close().then((_) => closed = true);
+    await expectLater(loader.load(url: url), throwsStateError);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(closed, isFalse);
+
+    release.complete();
+    expect(await load, LoadResult.load);
+    await closing;
+    expect(closed, isTrue);
+  });
+
+  test('a loader that is garbage collected without close releases its '
+      'database', () async {
+    final recorder = _OpenRecorder();
+    final recorded = NativeDatabase.memory().interceptWith(recorder);
+    addTearDown(recorded.close);
+
+    await _useAndDrop(recorded);
+    await _collectGarbage();
+
+    final second = EncryptFileLoader.withExecutor(recorded);
+    addTearDown(second.close);
+    await second.deleteAll();
+    expect(recorder.users, hasLength(2));
   });
 
   test('loaders on one executor print no drift warning', () async {
@@ -308,50 +352,50 @@ void main() {
       driftRuntimeOptions.debugPrint = originalPrint;
     });
 
-    final executor = NativeDatabase.memory();
-    final first = EncryptFileLoader.withExecutor(executor);
-    final second = EncryptFileLoader.withExecutor(executor);
+    final shared = NativeDatabase.memory();
+    final first = EncryptFileLoader.withExecutor(shared);
+    final second = EncryptFileLoader.withExecutor(shared);
     await first.deleteAll();
     await second.deleteAll();
     await first.close();
     await second.close();
+    await shared.close();
 
     expect(printed.where((line) => line.contains('WARNING (drift)')), isEmpty);
   });
 
-  test('the default constructor checks its arguments without I/O', () async {
-    final first = EncryptFileLoader(
-      name: 'argument_check',
-      databaseDirectory: () async => Directory.systemTemp,
-    );
-    expect(
-      () => EncryptFileLoader(
-        name: 'argument_check',
-        databaseDirectory: () async => Directory.systemTemp,
-      ),
-      throwsStateError,
-    );
-    await first.close();
-
-    final reopened = EncryptFileLoader(
-      name: 'argument_check',
-      databaseDirectory: () async => Directory.systemTemp,
-    );
-    await reopened.close();
-
-    final shared = EncryptFileLoader(
-      name: 'tear_off',
-      databaseDirectory: _systemTemp,
-    );
-    final sharedAgain = EncryptFileLoader(
-      name: 'tear_off',
-      databaseDirectory: _systemTemp,
-    );
-    await shared.close();
-    await sharedAgain.close();
-
-    expect(() => EncryptFileLoader(name: ''), throwsArgumentError);
+  test('the name must consist of letters, digits and underscores', () async {
+    for (final name in ['', 'a/b', 'a.b', 'a-b']) {
+      expect(
+        () => EncryptFileLoader(name: name),
+        throwsArgumentError,
+        reason: name,
+      );
+    }
+    await EncryptFileLoader(name: 'Az_09').close();
   });
+}
+
+/// Uses a loader on [executor], and drops it without closing it.
+Future<void> _useAndDrop(QueryExecutor executor) async {
+  await EncryptFileLoader.withExecutor(executor).deleteAll();
+}
+
+/// Collects garbage until the objects that are unreachable now have been
+/// collected, and lets their finalizers run.
+Future<void> _collectGarbage() async {
+  final barrier = reachabilityBarrier;
+  final garbage = <List<int>>[];
+  while (reachabilityBarrier < barrier + 2) {
+    garbage.add(List<int>.filled(1 << 16, 0));
+    if (garbage.length > 32) {
+      garbage.clear();
+    }
+    await Future<void>.delayed(Duration.zero);
+  }
+  for (var i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
 }
 
 /// A local HTTP server that serves the files in `fixture/`, and records the
@@ -363,6 +407,9 @@ class _FixtureServer {
 
   /// The paths of the requests, in order.
   final List<String> requests = [];
+
+  /// The ports of the clients of the requests, in order.
+  final List<int> clientPorts = [];
 
   /// When set, responses wait for this future.
   Future<void>? hold;
@@ -388,12 +435,20 @@ class _FixtureServer {
     }
   }
 
+  /// Completes once no client is connected to the server.
+  Future<void> waitForNoConnections() async {
+    while (_server.connectionsInfo().total > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
   Future<void> close() => _server.close(force: true);
 
   /// Serves `fixture/plain.json` for `/`, and the file at the path otherwise.
   /// A `disposition` query parameter becomes the `Content-Disposition` header.
   Future<void> _handle(HttpRequest request) async {
     requests.add(request.uri.path);
+    clientPorts.add(request.connectionInfo!.remotePort);
     await hold;
     final path = request.uri.path == '/' ? '/plain.json' : request.uri.path;
     final file = File('fixture$path');
@@ -431,5 +486,16 @@ class _CloseCounter extends QueryInterceptor {
   Future<void> close(QueryExecutor inner) {
     closeCount++;
     return inner.close();
+  }
+}
+
+/// Records the databases that use the executor.
+class _OpenRecorder extends QueryInterceptor {
+  final Set<QueryExecutorUser> users = {};
+
+  @override
+  Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {
+    users.add(user);
+    return executor.ensureOpen(user);
   }
 }

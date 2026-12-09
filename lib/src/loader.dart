@@ -19,60 +19,62 @@ enum ResponseType { bodyBytes, bodyText }
 
 /// [EncryptFileLoader] is a class that loads, caches, and decrypts.
 ///
-/// Downloaded files are cached in a drift database. Loaders created with
-/// [EncryptFileLoader.new] and the same `name` share one database, and loaders
-/// created with [EncryptFileLoader.withExecutor] and the same executor share
-/// that executor's database. Call [close] when a loader is no longer needed:
-/// the database is closed when the last loader that shares it is closed.
+/// Downloaded files are cached in a drift database that loaders share:
+/// loaders created with [EncryptFileLoader.new] share the database that their
+/// arguments name, and loaders created with [EncryptFileLoader.withExecutor]
+/// and the same executor share that executor's database. Call [close] when a
+/// loader is no longer needed: the database is closed when the last loader
+/// that shares it is closed.
 ///
 /// After [close] has been called, the other methods of this loader throw a
 /// [StateError].
 ///
-/// Files are downloaded with package:http. Pass a `client` to either
-/// constructor to use your own `Client`, which the loader doesn't close.
+/// A loader closes only what it creates: a `client` or an executor that you
+/// pass to it stays open, and closing it is up to you.
 class EncryptFileLoader {
   /// Creates a loader that caches files in the database called [name].
   ///
   /// The database is opened by the first method call that needs it, not by
-  /// this constructor. Loaders with the same [name] share one connection.
-  /// Create them all with equal arguments: if a loader for [name] is open and
-  /// its arguments differ from these, this constructor throws a [StateError].
-  /// For [databaseDirectory], pass the same function each time, such as a
-  /// `path_provider` function or a top-level function; two function literals
-  /// are never equal, even with the same body.
+  /// this constructor.
   ///
   /// On Android, iOS, macOS, Linux and Windows, the database is the file
-  /// `name.sqlite` in the directory returned by [databaseDirectory]. The
-  /// default, [getTemporaryDirectory], is a directory the operating system may
-  /// clear to free up space.
+  /// `name.sqlite` in the directory that [databaseDirectory] returns, and
+  /// loaders whose arguments give the same file share one connection to it,
+  /// whichever functions they pass. The default, [getTemporaryDirectory], is
+  /// meant for caches of downloaded files, and the operating system may clear
+  /// it to free up space.
   ///
   /// On the web, [name] is the name of the database in the browser's storage,
   /// and the database is opened with the SQLite WebAssembly module at
   /// [sqlite3Wasm] and the drift worker at [driftWorker], which default to
   /// `sqlite3.wasm` and `drift_worker.js` relative to the app's base URL.
-  /// [databaseDirectory] is ignored on the web; [sqlite3Wasm] and
-  /// [driftWorker] are ignored on other platforms.
+  /// Loaders with the same [name] share one connection. If a loader with the
+  /// same [name] is open with a different [sqlite3Wasm] or [driftWorker], the
+  /// methods of this loader throw a [StateError]. [databaseDirectory] is
+  /// ignored on the web; [sqlite3Wasm] and [driftWorker] are ignored on other
+  /// platforms.
   ///
-  /// Use letters, digits and underscores in [name]. Throws an [ArgumentError]
-  /// if [name] is empty.
+  /// Throws an [ArgumentError] if [name] isn't made of letters, digits and
+  /// underscores.
   ///
-  /// Files are downloaded with `client`, or, if it is `null`, with a new
-  /// client of package:http for each download, as `http.get` does. The loader
-  /// doesn't close `client`: close it yourself when no loader uses it anymore.
-  /// `client` isn't part of the database settings, so loaders that share a
-  /// database can use different clients.
+  /// Files are downloaded with `client`, which the loader doesn't close. If
+  /// `client` is `null`, the loader creates its own client, and closes it in
+  /// [close].
   EncryptFileLoader({
     String name = 'encrypt_file_loader',
     Future<Directory> Function() databaseDirectory = getTemporaryDirectory,
     Uri? sqlite3Wasm,
     Uri? driftWorker,
-    this._client,
-  }) : _lease = DatabaseLease.named((
-         name: name,
-         databaseDirectory: databaseDirectory,
-         sqlite3Wasm: sqlite3Wasm ?? Uri.parse('sqlite3.wasm'),
-         driftWorker: driftWorker ?? Uri.parse('drift_worker.js'),
-       ));
+    http.Client? client,
+  }) : this._(
+         DatabaseLease.named((
+           name: name,
+           databaseDirectory: databaseDirectory,
+           sqlite3Wasm: sqlite3Wasm ?? Uri.parse('sqlite3.wasm'),
+           driftWorker: driftWorker ?? Uri.parse('drift_worker.js'),
+         )),
+         client,
+       );
 
   /// Creates a loader that caches files in a database running on [executor].
   ///
@@ -80,43 +82,61 @@ class EncryptFileLoader {
   /// `NativeDatabase.memory()` from `package:drift/native.dart`, or to open
   /// the database yourself, for example with `driftDatabase` from
   /// `package:drift_flutter` and options that [EncryptFileLoader.new] doesn't
-  /// offer, such as `DriftNativeOptions.shareAcrossIsolates`.
+  /// offer.
   ///
-  /// The loader takes ownership of [executor]. Loaders created with the same
-  /// [executor] object share it, and [executor] is closed when the last of
-  /// them is closed, even if none of them was used. Don't close [executor]
-  /// yourself, don't reuse it afterwards, and don't use it for anything else,
-  /// such as another drift database: the loader creates its own table in it.
+  /// Loaders created with the same [executor] object share its database. The
+  /// loader doesn't close [executor]: close it after the loaders that use it
+  /// are closed. The loader creates its own table in [executor], so don't use
+  /// [executor] for another drift database: drift runs the migrations of a
+  /// database only when its executor is opened.
   ///
-  /// Files are downloaded with `client`, or, if it is `null`, with a new
-  /// client of package:http for each download, as `http.get` does. The loader
-  /// doesn't close `client`: close it yourself when no loader uses it anymore.
-  EncryptFileLoader.withExecutor(QueryExecutor executor, {this._client})
-    : _lease = DatabaseLease.executor(executor);
+  /// Files are downloaded with `client`, which the loader doesn't close. If
+  /// `client` is `null`, the loader creates its own client, and closes it in
+  /// [close].
+  EncryptFileLoader.withExecutor(QueryExecutor executor, {http.Client? client})
+    : this._(DatabaseLease.executor(executor), client);
 
-  final DatabaseLease _lease;
-  final http.Client? _client;
+  EncryptFileLoader._(DatabaseLease lease, http.Client? client)
+    : _resources = _Resources(lease, client) {
+    _finalizer.attach(this, _resources, detach: _resources);
+  }
+
+  /// Closes the resources of loaders that are garbage collected without
+  /// [close].
+  static final _finalizer = Finalizer<_Resources>(
+    (resources) => resources.close().ignore(),
+  );
+
+  final _Resources _resources;
 
   Future<LoaderResult> loadAndDecrypt({
     required String url,
     required CryptoType type,
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
-  }) async {
-    final result = await load(
+  }) => _resources.lease.run((shared) async {
+    final result = await _load(
+      shared,
       url: url,
-      group: group,
       responseType: responseType,
+      group: group,
     );
     switch (result) {
       case LoadResult.cached:
       case LoadResult.load:
-        final result = await getData(url: url, type: type);
-        if (result == null) {
+        final cache = await (await shared.database).getFile(url);
+        if (cache == null) {
           return const LoaderEmpty();
         }
 
-        return LoaderSuccess(data: result.data, filename: result.filename);
+        final decrypted = await type.decrypt(
+          bytes: cache.bytes,
+          filename: cache.filename,
+        );
+        return LoaderSuccess(
+          data: decrypted.data,
+          filename: decrypted.filename,
+        );
       case LoadResult.failed:
         return const LoaderFailed();
       case LoadResult.connectionError:
@@ -126,7 +146,7 @@ class EncryptFileLoader {
       case LoadResult.formatError:
         return const LoaderFormatError();
     }
-  }
+  });
 
   /// Load file from server or internal db.
   ///
@@ -136,34 +156,42 @@ class EncryptFileLoader {
     required String url,
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
+  }) => _resources.lease.run(
+    (shared) =>
+        _load(shared, url: url, responseType: responseType, group: group),
+  );
+
+  Future<LoadResult> _load(
+    SharedDatabase shared, {
+    required String url,
+    required ResponseType responseType,
+    required String group,
   }) async {
-    final cache = await (await _lease.database).getFile(url);
-    if (cache != null) {
+    final database = await shared.database;
+    if (await database.getFile(url) != null) {
       return LoadResult.cached;
     }
 
     try {
       final uri = Uri.parse(url);
-      final client = _client;
-      final response = client == null
-          ? await http.get(uri)
-          : await client.get(uri);
-      if (response.statusCode == 200) {
-        final entry = createEntity(
-          url: url,
-          group: group,
-          bytes: switch (responseType) {
-            ResponseType.bodyBytes => response.bodyBytes,
-            ResponseType.bodyText => Uint8List.fromList(
-              (jsonDecode(response.body) as List).cast<int>(),
-            ),
-          },
-          filename: _filename(response, uri),
-        );
-        await (await _lease.database).insertCache(entry);
-
-        return LoadResult.load;
+      final response = await _resources.client.get(uri);
+      if (response.statusCode != 200) {
+        return LoadResult.failed;
       }
+
+      final entry = createEntity(
+        url: url,
+        group: group,
+        bytes: switch (responseType) {
+          ResponseType.bodyBytes => response.bodyBytes,
+          ResponseType.bodyText => Uint8List.fromList(
+            (jsonDecode(response.body) as List).cast<int>(),
+          ),
+        },
+        filename: _filename(response, uri),
+      );
+      await database.insertCache(entry);
+      return LoadResult.load;
     } on SocketException {
       return LoadResult.connectionError;
     } on http.ClientException {
@@ -171,60 +199,88 @@ class EncryptFileLoader {
     } on FormatException {
       return LoadResult.formatError;
     }
-
-    return LoadResult.failed;
   }
 
   /// Get [DecryptResult] from db, and decrypt by [CryptoType].
   Future<DecryptResult?> getData({
     required String url,
     required CryptoType type,
-  }) async {
-    final cache = await (await _lease.database).getFile(url);
+  }) => _resources.lease.run((shared) async {
+    final cache = await (await shared.database).getFile(url);
     if (cache == null) {
       return null;
     }
 
     return type.decrypt(bytes: cache.bytes, filename: cache.filename);
-  }
+  });
 
   /// Delete all files.
   /// Returns the amount of rows that were deleted.
-  Future<int> deleteAll() async {
-    return await (await _lease.database).deleteAll();
-  }
+  Future<int> deleteAll() => _resources.lease.run(
+    (shared) async => (await shared.database).deleteAll(),
+  );
 
   /// Delete files that belong to the [group].
   /// Returns the amount of rows that were deleted.
-  Future<int> deleteGroup(String group) async {
-    return await (await _lease.database).deleteGroup(group);
-  }
+  Future<int> deleteGroup(String group) => _resources.lease.run(
+    (shared) async => (await shared.database).deleteGroup(group),
+  );
 
   /// Delete files older than the [base].
   /// Returns the amount of rows that were deleted.
-  Future<int> deleteOldFiles(DateTime base) async {
-    return await (await _lease.database).deleteOldFiles(base);
-  }
+  Future<int> deleteOldFiles(DateTime base) => _resources.lease.run(
+    (shared) async => (await shared.database).deleteOldFiles(base),
+  );
 
   /// Rebuilds the database file,
   /// repacking it into a minimal amount of disk space.
-  Future<void> vacuum() async {
-    await (await _lease.database).customStatement('vacuum;');
-  }
+  Future<void> vacuum() => _resources.lease.run(
+    (shared) async => (await shared.database).customStatement('vacuum;'),
+  );
 
   /// Closes this loader.
   ///
-  /// The database is closed when the last loader that shares it is closed;
-  /// for loaders created with [EncryptFileLoader.withExecutor], that closes
-  /// the executor. The returned future completes when that is done, or right
-  /// away if other loaders still use the database. Loaders that are never
-  /// closed keep their database open.
+  /// The loader first waits for its method calls that are running. Then the
+  /// database is closed if no other loader shares it, and the client that the
+  /// loader created, if any, is closed. The returned future completes when
+  /// that is done.
   ///
   /// After this method has been called, the other methods of this loader
   /// throw a [StateError]. Calling [close] again returns the future of the
-  /// first call. Wait for this loader's other futures before calling [close]:
-  /// operations still running when the database closes may fail.
-  Future<void> close() => _lease.release();
+  /// first call.
+  ///
+  /// A loader that is garbage collected without [close] is closed by a
+  /// finalizer. Dart doesn't guarantee that finalizers run, so call [close]
+  /// when the loader is no longer needed.
+  Future<void> close() {
+    _finalizer.detach(_resources);
+    return _resources.close();
+  }
+}
+
+/// What a loader closes: its lease, and the client that it created.
+final class _Resources {
+  _Resources(this.lease, this._client);
+
+  final DatabaseLease lease;
+  final http.Client? _client;
+  http.Client? _ownClient;
+  Future<void>? _closed;
+
+  /// The client to download with: the one that the loader was given, or else
+  /// its own.
+  http.Client get client => _client ?? (_ownClient ??= http.Client());
+
+  /// Releases [lease], and then closes the loader's own client.
+  Future<void> close() => _closed ??= _close();
+
+  Future<void> _close() async {
+    try {
+      await lease.release();
+    } finally {
+      _ownClient?.close();
+    }
+  }
 }
 
 /// The name of a downloaded file: the one that the `Content-Disposition`

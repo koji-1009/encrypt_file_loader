@@ -1,166 +1,235 @@
-import 'package:drift/drift.dart' show QueryExecutor;
+import 'dart:async';
+
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:encrypt_file_loader/src/drift/filename.dart';
 import 'package:encrypt_file_loader/src/drift/open_connection.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
-/// Package-managed databases that a lease still claims, by name.
-final _byName = <String, _SharedDatabase>{};
+/// The names that [DatabaseLease.named] accepts.
+final _validName = RegExp(r'^[A-Za-z0-9_]+$');
 
-/// Databases on injected executors that a lease still claims, by executor.
-final _byExecutor = Map<QueryExecutor, _SharedDatabase>.identity();
+/// Package-managed databases that leases claim, by [DatabaseLocation.key].
+final _byKey = <String, SharedDatabase>{};
 
-/// The last close of each package-managed database, by name.
+/// Databases on injected executors that leases claim, by executor.
+final _byExecutor = Map<QueryExecutor, SharedDatabase>.identity();
+
+/// The closes of package-managed databases that are still running, by
+/// [DatabaseLocation.key].
 ///
-/// Its errors are ignored: they are reported to the caller of the close, and
-/// only the order of closing and opening matters here.
-final _closingByName = <String, Future<void>>{};
+/// A database opens only after the previous close of its key has completed.
+/// Their errors are ignored: they are reported to the caller of the close,
+/// and only the order of closing and opening matters here.
+final _closingByKey = <String, Future<void>>{};
 
-/// A claim on a [Database] that loaders share.
+/// The number of closes of package-managed databases that are still running.
+@visibleForTesting
+int get runningCloseCount => _closingByKey.length;
+
+/// A loader's claim on a database that loaders share.
 ///
-/// Loaders that use the same database share one [Database] object, which is
-/// closed when the last lease on it is released.
+/// The claim is made when the database is first used, so a lease that is
+/// never used doesn't open anything.
 final class DatabaseLease {
-  /// Claims the package-managed database described by [config].
+  /// Claims the package-managed database that [config] describes.
   ///
-  /// Leases with the same name share one database, which [open] creates when
-  /// it is first used. Tests pass their own [open].
+  /// Leases share one database if [locate] finds the same
+  /// [DatabaseLocation.key] for them. Tests pass their own [locate].
   ///
-  /// Throws an [ArgumentError] if the name is empty, and a [StateError] if the
-  /// database with this name is in use with a different [config].
-  factory DatabaseLease.named(
+  /// Throws an [ArgumentError] if the name isn't made of letters, digits and
+  /// underscores.
+  DatabaseLease.named(
     DatabaseConfig config, {
-    QueryExecutor Function(DatabaseConfig config) open = openConnection,
-  }) {
-    final name = config.name;
-    if (name.isEmpty) {
-      throw ArgumentError.value(name, 'name', 'must not be empty');
+    Future<DatabaseLocation> Function(DatabaseConfig config) locate =
+        locateDatabase,
+  }) : _claim = (() async => _claimLocation(await locate(config))) {
+    if (!_validName.hasMatch(config.name)) {
+      throw ArgumentError.value(
+        config.name,
+        'name',
+        'must consist of letters, digits and underscores',
+      );
     }
-
-    final existing = _byName[name];
-    if (existing != null) {
-      if (existing.config != config) {
-        throw StateError(
-          'The database "$name" is already used by an EncryptFileLoader '
-          'created with different arguments. Create every loader for this '
-          'database with the same databaseDirectory, sqlite3Wasm and '
-          'driftWorker, for example by passing a top-level function as '
-          'databaseDirectory.',
-        );
-      }
-      return existing.claim();
-    }
-
-    // Waiting for the previous close keeps at most one Database per name.
-    final previousClose = _closingByName[name] ?? Future<void>.value();
-    final shared = _SharedDatabase(
-      config: config,
-      openDatabase: () async {
-        await previousClose;
-        return Database(open(config));
-      },
-      closeUnopened: () => previousClose,
-      onUnused: (closing) {
-        _byName.remove(name);
-        _closingByName[name] = _ignoreErrors(closing);
-      },
-    );
-    _byName[name] = shared;
-    return shared.claim();
   }
 
-  /// Claims the database on [executor], and takes ownership of [executor].
+  /// Claims the database on [executor].
   ///
-  /// Leases with the same [executor] object share one database. [executor] is
-  /// closed when the last of them is released, even if it was never used.
-  factory DatabaseLease.executor(QueryExecutor executor) {
-    final shared = _byExecutor[executor] ??= _SharedDatabase(
-      config: null,
-      openDatabase: () async => Database(executor),
-      closeUnopened: executor.close,
-      onUnused: (_) {
-        _byExecutor.remove(executor);
-      },
-    );
-    return shared.claim();
-  }
+  /// Leases with the same [executor] object share one database. [executor]
+  /// stays open when the database is closed: closing it is up to the caller.
+  DatabaseLease.executor(QueryExecutor executor)
+    : _claim = (() async => _claimExecutor(executor));
 
-  DatabaseLease._(this._shared);
-
-  final _SharedDatabase _shared;
+  final Future<SharedDatabase> Function() _claim;
+  Future<SharedDatabase>? _shared;
   Future<void>? _released;
+  int _running = 0;
+  Completer<void>? _idle;
 
-  /// The shared database, opened when it is first used.
+  /// Runs [action] on the shared database, which is claimed first if needed.
   ///
   /// Fails with a [StateError] after [release] has been called.
-  Future<Database> get database async {
+  Future<T> run<T>(Future<T> Function(SharedDatabase shared) action) async {
     if (_released != null) {
       throw StateError(
         'This EncryptFileLoader has been closed. '
         'Create a new EncryptFileLoader to keep using the cache.',
       );
     }
-    return _shared.database;
+    _running++;
+    try {
+      return await action(await (_shared ??= _claimOnce()));
+    } finally {
+      _running--;
+      if (_running == 0) {
+        _idle?.complete();
+        _idle = null;
+      }
+    }
   }
 
-  /// Releases this lease, and closes the database if no other lease claims it.
+  /// Makes the claim, and forgets it if it fails, so that the next run tries
+  /// again.
+  Future<SharedDatabase> _claimOnce() async {
+    try {
+      return await _claim();
+    } on Object {
+      _shared = null;
+      rethrow;
+    }
+  }
+
+  /// Releases this lease once its runs are done, and closes the database if
+  /// no other lease claims it.
   ///
   /// Calling this again returns the future of the first call.
-  Future<void> release() => _released ??= _shared.release();
+  Future<void> release() => _released ??= _release();
+
+  Future<void> _release() async {
+    if (_running > 0) {
+      await (_idle ??= Completer<void>()).future;
+    }
+    // With no run left, the claim has either been made or been forgotten.
+    final shared = _shared;
+    if (shared != null) {
+      await (await shared)._removeClaim();
+    }
+  }
 }
 
-/// A [Database] that the leases claiming it share.
-final class _SharedDatabase {
-  _SharedDatabase({
-    required this.config,
-    required this.openDatabase,
-    required this.closeUnopened,
-    required this.onUnused,
+/// A database that leases share.
+final class SharedDatabase {
+  SharedDatabase._({
+    required this.settings,
+    required this._open,
+    required this._closeUnopened,
+    required this._onUnused,
   });
 
-  /// The settings of a package-managed database, or `null` for a database on
-  /// an injected executor.
-  final DatabaseConfig? config;
+  /// The settings that every lease of the database must share, or `null` if
+  /// there are none.
+  final Object? settings;
 
   /// Opens the database when it is first used.
-  final Future<Database> Function() openDatabase;
+  final Future<Database> Function() _open;
 
   /// Closes the database when it was never used.
-  final Future<void> Function() closeUnopened;
+  final Future<void> Function() _closeUnopened;
 
   /// Called with the close of the database when no lease claims it anymore.
-  final void Function(Future<void> closing) onUnused;
-
+  final void Function(Future<void> closing) _onUnused;
   int _claims = 0;
   Future<Database>? _database;
 
   /// The database, opened when it is first used.
-  Future<Database> get database => _database ??= openDatabase();
+  Future<Database> get database => _database ??= _open();
 
-  /// Adds a lease on this database.
-  DatabaseLease claim() {
+  SharedDatabase _addClaim() {
     _claims++;
-    return DatabaseLease._(this);
+    return this;
   }
 
-  /// Removes a lease, and closes the database when no lease is left.
-  Future<void> release() {
+  /// Removes a claim, and closes the database when no claim is left.
+  Future<void> _removeClaim() {
     _claims--;
     if (_claims > 0) {
       return Future<void>.value();
     }
 
     final closing = _close();
-    onUnused(closing);
+    _onUnused(closing);
     return closing;
   }
 
   Future<void> _close() async {
     final database = _database;
     if (database == null) {
-      await closeUnopened();
+      await _closeUnopened();
       return;
     }
     await (await database).close();
   }
+}
+
+/// Claims the package-managed database at [location].
+SharedDatabase _claimLocation(DatabaseLocation location) {
+  final key = location.key;
+  final existing = _byKey[key];
+  if (existing != null) {
+    if (existing.settings != location.settings) {
+      throw StateError(
+        'The database "$key" is already used by an EncryptFileLoader created '
+        'with a different sqlite3Wasm or driftWorker. Create every loader for '
+        'this database with the same sqlite3Wasm and driftWorker.',
+      );
+    }
+    return existing._addClaim();
+  }
+
+  final previousClose = _closingByKey[key];
+  final shared = SharedDatabase._(
+    settings: location.settings,
+    open: () async {
+      await previousClose;
+      return Database(location.open());
+    },
+    closeUnopened: () async {
+      await previousClose;
+    },
+    onUnused: (closing) {
+      _byKey.remove(key);
+      final settled = _ignoreErrors(closing);
+      _closingByKey[key] = settled;
+      unawaited(
+        settled.whenComplete(() {
+          if (identical(_closingByKey[key], settled)) {
+            _closingByKey.remove(key);
+          }
+        }),
+      );
+    },
+  );
+  _byKey[key] = shared;
+  return shared._addClaim();
+}
+
+/// Claims the database on the injected [executor].
+SharedDatabase _claimExecutor(QueryExecutor executor) {
+  final shared = _byExecutor[executor] ??= SharedDatabase._(
+    settings: null,
+    open: () async => Database(executor.interceptWith(_LeaveOpen())),
+    closeUnopened: () async {},
+    onUnused: (_) {
+      _byExecutor.remove(executor);
+    },
+  );
+  return shared._addClaim();
+}
+
+/// Leaves the executor open when the database on it is closed.
+final class _LeaveOpen extends QueryInterceptor {
+  @override
+  Future<void> close(QueryExecutor inner) async {}
 }
 
 /// Completes when [future] completes, whether it succeeds or fails.

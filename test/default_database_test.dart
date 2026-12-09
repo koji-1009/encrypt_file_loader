@@ -79,6 +79,54 @@ void main() {
     );
   });
 
+  test('loaders whose functions return the same directory share one '
+      'database', () async {
+    final directory = await temporary.createTemp('shared');
+    final link = Link('${temporary.path}${Platform.pathSeparator}link');
+    await link.create(directory.path);
+
+    final first = EncryptFileLoader(
+      name: 'shared_cache',
+      databaseDirectory: () async => directory,
+    );
+    final second = EncryptFileLoader(
+      name: 'shared_cache',
+      databaseDirectory: () async => Directory(directory.path),
+    );
+    final linked = EncryptFileLoader(
+      name: 'shared_cache',
+      databaseDirectory: () async => Directory(link.path),
+    );
+    expect(await first.load(url: url('plain.json')), LoadResult.load);
+    expect(await second.load(url: url('plain.json')), LoadResult.cached);
+    expect(await linked.load(url: url('plain.json')), LoadResult.cached);
+    await first.close();
+    await second.close();
+    await linked.close();
+  });
+
+  test('loaders with the same name in different directories use different '
+      'databases', () async {
+    final firstDirectory = await temporary.createTemp('first');
+    final secondDirectory = await temporary.createTemp('second');
+
+    final first = EncryptFileLoader(
+      name: 'cache',
+      databaseDirectory: () async => firstDirectory,
+    );
+    final second = EncryptFileLoader(
+      name: 'cache',
+      databaseDirectory: () async => secondDirectory,
+    );
+    expect(await first.load(url: url('plain.json')), LoadResult.load);
+    expect(await second.load(url: url('plain.json')), LoadResult.load);
+    await first.close();
+    await second.close();
+
+    expect(databaseFile(firstDirectory, 'cache').existsSync(), isTrue);
+    expect(databaseFile(secondDirectory, 'cache').existsSync(), isTrue);
+  });
+
   test('loaders with the same name share one database, with no drift '
       'warning', () async {
     final printed = <String>[];

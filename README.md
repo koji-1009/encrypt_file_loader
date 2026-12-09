@@ -25,20 +25,21 @@ await loader.close();
 ## Lifecycle
 
 * The database is opened by the first method call that needs it, not by the constructor.
-* Loaders created with the same `name` share one database connection, and loaders created with the same executor share that executor. Creating several loaders is cheap.
-* `close()` closes the loader. The database is closed when the last loader that shares it is closed. Wait for the loader's other calls to finish before closing it.
+* Loaders that use the same database share one connection to it, and loaders created with the same executor share that executor. Creating several loaders is cheap.
+* `close()` waits for the loader's calls that are running, and then closes the loader. The database is closed when the last loader that shares it is closed.
 * After `close()`, the other methods of the loader throw a `StateError`, and calling `close()` again returns the result of the first call. Create a new loader to use the cache again.
+* A loader that is garbage collected without `close()` is closed by a finalizer. Dart doesn't guarantee that finalizers run, so call `close()` when a loader is no longer needed.
 * Loaders in different isolates don't share a connection. To share one database across isolates, see [Using your own drift executor](#using-your-own-drift-executor).
-* In debug builds, drift prints a warning when databases with different names are open at the same time. They use separate connections, so the warning is expected in that case.
+* In debug builds, drift prints a warning when loaders use different databases at the same time. They use separate connections, so the warning is expected in that case.
 
 ## Configuring the database
 
-| Argument            | Platforms                           | Default                 | Description                                                                                                                          |
-| ------------------- | ----------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`              | All                                 | `'encrypt_file_loader'` | The name of the database. On Android, iOS, macOS, Linux and Windows, the file is `name.sqlite`. Use letters, digits and underscores. |
-| `databaseDirectory` | Android, iOS, macOS, Linux, Windows | `getTemporaryDirectory` | The directory of the database file.                                                                                                  |
-| `sqlite3Wasm`       | Web                                 | `sqlite3.wasm`          | The URL of the SQLite WebAssembly module, relative to the app's base URL.                                                            |
-| `driftWorker`       | Web                                 | `drift_worker.js`       | The URL of the drift worker, relative to the app's base URL.                                                                         |
+| Argument            | Platforms                           | Default                 | Description                                                                                                                              |
+| ------------------- | ----------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | All                                 | `'encrypt_file_loader'` | The name of the database, made of letters, digits and underscores. On Android, iOS, macOS, Linux and Windows, the file is `name.sqlite`. |
+| `databaseDirectory` | Android, iOS, macOS, Linux, Windows | `getTemporaryDirectory` | The directory of the database file.                                                                                                      |
+| `sqlite3Wasm`       | Web                                 | `sqlite3.wasm`          | The URL of the SQLite WebAssembly module, relative to the app's base URL.                                                                |
+| `driftWorker`       | Web                                 | `drift_worker.js`       | The URL of the drift worker, relative to the app's base URL.                                                                             |
 
 ```dart
 final loader = EncryptFileLoader(
@@ -47,9 +48,9 @@ final loader = EncryptFileLoader(
 );
 ```
 
-The default directory is a temporary directory, which the operating system may clear to free up space. To keep the cache, pass another directory, such as `getApplicationSupportDirectory` from [path_provider](https://pub.dev/packages/path_provider).
+The default directory is meant for caches of downloaded files, and the operating system may clear it to free up space. To keep the cache, pass another directory, such as `getApplicationSupportDirectory` from [path_provider](https://pub.dev/packages/path_provider).
 
-Create all loaders with the same `name` with equal arguments: if a loader for that name is open and its arguments differ, the constructor throws a `StateError`. Pass the same function as `databaseDirectory` each time, such as a `path_provider` function or a top-level function, because two function literals are never equal, even with the same body.
+On Android, iOS, macOS, Linux and Windows, loaders whose `name` and `databaseDirectory` give the same file share one database, whichever functions they pass as `databaseDirectory`. On the web, loaders with the same `name` share one database. They must use the same `sqlite3Wasm` and `driftWorker`, or the methods of the later loaders throw a `StateError`.
 
 ## Using your own drift executor
 
@@ -60,7 +61,12 @@ In tests, use an in-memory database:
 ```dart
 import 'package:drift/native.dart';
 
-final loader = EncryptFileLoader.withExecutor(NativeDatabase.memory());
+final executor = NativeDatabase.memory();
+final loader = EncryptFileLoader.withExecutor(executor);
+
+// When no loader uses the executor anymore:
+await loader.close();
+await executor.close();
 ```
 
 To share one database across isolates, open it with `driftDatabase` and `shareAcrossIsolates` in every isolate:
@@ -69,26 +75,23 @@ To share one database across isolates, open it with `driftDatabase` and `shareAc
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
-final loader = EncryptFileLoader.withExecutor(
-  driftDatabase(
-    name: 'encrypt_file_loader',
-    native: const DriftNativeOptions(
-      databaseDirectory: getTemporaryDirectory,
-      shareAcrossIsolates: true,
-    ),
-    web: DriftWebOptions(
-      sqlite3Wasm: Uri.parse('sqlite3.wasm'),
-      driftWorker: Uri.parse('drift_worker.js'),
-    ),
+final executor = driftDatabase(
+  name: 'encrypt_file_loader',
+  native: const DriftNativeOptions(
+    databaseDirectory: getTemporaryDirectory,
+    shareAcrossIsolates: true,
+  ),
+  web: DriftWebOptions(
+    sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+    driftWorker: Uri.parse('drift_worker.js'),
   ),
 );
+final loader = EncryptFileLoader.withExecutor(executor);
 ```
 
-The loader takes ownership of the executor:
-
-* Loaders created with the same executor object share it. The executor is closed when the last of them is closed, even if none of them was used.
-* Don't close the executor yourself, don't reuse it after its loaders are closed, and don't use it for another drift database: the loader creates its own table in it.
-* An executor from `driftDatabase` starts opening the database as soon as it is created.
+* Loaders created with the same executor object share its database.
+* The loader doesn't close the executor: close it after the loaders that use it are closed.
+* Don't use the executor for another drift database: the loader creates its own table in it, and drift runs the migrations of a database only when its executor is opened.
 * Don't open the same database file with both `EncryptFileLoader()` and `EncryptFileLoader.withExecutor`: that opens two connections to one file, which is not supported.
 
 ## Using your own HTTP client
@@ -105,7 +108,7 @@ client.close();
 ```
 
 * The loader doesn't close the client: close it yourself when no loader uses it anymore.
-* Without `client`, each download uses a new client, as `http.get` does.
+* Without `client`, the loader creates its own client, uses it for all of its downloads, and closes it in `close()`.
 * The client isn't part of the database settings, so loaders that share a database can use different clients.
 
 ## Web
