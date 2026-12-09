@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:encrypt_file_loader/src/client_exception.dart';
 import 'package:encrypt_file_loader/src/content_disposition.dart';
 import 'package:encrypt_file_loader/src/crypto_type.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
@@ -237,7 +238,7 @@ class EncryptFileLoader {
     } on SocketException {
       return LoadResult.connectionError;
     } on http.ClientException {
-      return LoadResult.urlError;
+      return resultOfClientException();
     } on FormatException {
       return LoadResult.formatError;
     }

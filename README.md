@@ -124,6 +124,7 @@ There is a sample that works on the web in the example directory, and `example/w
 * Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
 * The methods of a closed loader throw a `StateError`.
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing. Switches over `LoaderResult` that list every class must add it.
+* Failures that 5.x threw as a `ClientException` of package:http are results now. On the web, where the browser reports every failure to get a response that way, they are a `LoaderConnectionError`. On other platforms, they are a `LoaderUrlError`, for example when the response isn't valid HTTP.
 * With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `LoaderFormatError`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits.
 * On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
 * The cache that 4.x stored in IndexedDB on the web is no longer imported, so those files are downloaded again.
