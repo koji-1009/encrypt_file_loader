@@ -1,10 +1,10 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
     show OpeningDetails, QueryExecutor, QueryExecutorUser, driftRuntimeOptions;
-import 'package:drift/native.dart';
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
+import 'package:encrypt_file_loader/src/drift/open_connection.dart'
+    show locateDatabase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
@@ -18,9 +18,8 @@ class _FakePathProvider extends PathProviderPlatform {
   Future<String?> getTemporaryPath() async => _temporaryPath;
 }
 
-/// Opens a connection to a database that a loader has created, without
-/// changing the database.
-class _ExistingDatabase implements QueryExecutorUser {
+/// Opens a connection without running any migration.
+class _NoMigration implements QueryExecutorUser {
   @override
   int get schemaVersion => 1;
 
@@ -181,40 +180,23 @@ void main() {
     expect(driftRuntimeOptions.dontWarnAboutMultipleDatabases, isFalse);
   });
 
-  test('a loader waits for the locks of other connections, also while it '
-      'opens the database', () async {
-    final directory = await temporary.createTemp('locked');
-    Future<Directory> lockedDirectory() async => directory;
-    final first = EncryptFileLoader(
-      name: 'locked',
-      databaseDirectory: lockedDirectory,
-    );
-    await first.deleteAll();
-    await first.close();
+  test('connections that the package opens get a busy timeout as soon as '
+      'they open', () async {
+    final directory = await temporary.createTemp('busy');
+    final location = await locateDatabase((
+      name: 'busy',
+      databaseDirectory: () async => directory,
+      sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+      driftWorker: Uri.parse('drift_worker.js'),
+    ));
+    final connection = location.open();
+    addTearDown(connection.close);
 
-    final other = NativeDatabase(databaseFile(directory, 'locked'));
-    addTearDown(other.close);
-    await other.ensureOpen(_ExistingDatabase());
-    await other.runCustom('PRAGMA busy_timeout = 5000;');
-    await other.runCustom('BEGIN EXCLUSIVE;');
-
-    final second = EncryptFileLoader(
-      name: 'locked',
-      databaseDirectory: lockedDirectory,
-    );
-    addTearDown(second.close);
-    final load = second.load(url: url('plain.json'));
-    var settled = false;
-    unawaited(
-      load.then<void>(
-        (_) => settled = true,
-        onError: (Object _) => settled = true,
-      ),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    expect(settled, isFalse);
-
-    await other.runCustom('COMMIT;');
-    expect(await load, LoadResult.load);
+    // No migration runs, so only the setup that the package passes to
+    // drift_flutter can have set the timeout. drift runs that setup before it
+    // reads the schema version.
+    await connection.ensureOpen(_NoMigration());
+    final rows = await connection.runSelect('PRAGMA busy_timeout;', const []);
+    expect(rows.single['timeout'], 5000);
   });
 }
