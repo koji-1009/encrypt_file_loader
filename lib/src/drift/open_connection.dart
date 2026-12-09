@@ -1,4 +1,4 @@
-import 'dart:io' show Directory, Platform;
+import 'dart:io' show Directory;
 
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift_flutter/drift_flutter.dart';
@@ -6,7 +6,6 @@ import 'package:encrypt_file_loader/src/drift/filename.dart'
     show setBusyTimeout;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
-/// Settings of a database that the package opens itself.
 typedef DatabaseConfig = ({
   String name,
   Future<Directory> Function() databaseDirectory,
@@ -14,9 +13,7 @@ typedef DatabaseConfig = ({
   Uri driftWorker,
 });
 
-/// A database that the package opens itself.
 final class DatabaseLocation {
-  /// Creates the location of the database identified by [key].
   const DatabaseLocation({
     required this.key,
     required this.settings,
@@ -31,18 +28,9 @@ final class DatabaseLocation {
   /// there are none.
   final Object? settings;
 
-  /// Opens a connection to the database.
   final QueryExecutor Function() open;
 }
 
-/// Finds the database that [config] describes on the current platform.
-///
-/// On native platforms, the database is the file `name.sqlite` in the
-/// directory that `databaseDirectory` returns, with symbolic links resolved:
-/// configs whose functions return the same directory find the same database.
-///
-/// On the web, the database is the one called `name`, and every loader of it
-/// must use the same `sqlite3Wasm` and `driftWorker`.
 Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
   final name = config.name;
   if (kIsWeb) {
@@ -58,9 +46,9 @@ Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
   }
 
   final directory = await config.databaseDirectory();
-  final path =
-      '${await directory.resolveSymbolicLinks()}'
-      '${Platform.pathSeparator}$name.sqlite';
+  final path = Uri.directory(await directory.resolveSymbolicLinks())
+      .resolve('$name.sqlite')
+      .toFilePath();
   return DatabaseLocation(
     key: path,
     settings: null,

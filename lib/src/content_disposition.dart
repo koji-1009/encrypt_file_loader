@@ -6,13 +6,14 @@ final _parameter = RegExp(
   r''';\s*([^\s;=]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]*))''',
 );
 
-/// An escaped character in a quoted string.
 final _quotedPair = RegExp(r'\\(.)');
 
-/// An RFC 8187 `ext-value`: a charset, a language and the encoded value.
-final _extendedValue = RegExp(r"^([^']*)'[^']*'(.*)$");
-
-final _hexByte = RegExp(r'^[0-9A-Fa-f]{2}$');
+/// An RFC 8187 `ext-value`: a charset, a language, and a value made of ASCII
+/// characters and valid percent escapes, which [Uri] decodes without throwing
+/// an [ArgumentError].
+final _extendedValue = RegExp(
+  r"^([^']*)'[^']*'((?:[^%\x80-￿]|%[0-9A-Fa-f]{2})*)$",
+);
 
 final _pathSeparator = RegExp(r'[/\\]');
 
@@ -20,8 +21,7 @@ final _pathSeparator = RegExp(r'[/\\]');
 /// or `null` if it gives none.
 ///
 /// As RFC 6266 specifies, `filename*` takes precedence over `filename`, and
-/// only the last component of a path is used, so the result contains neither
-/// `/` nor `\`.
+/// only the last component of a path is used.
 String? filenameFromContentDisposition(String value) {
   String? extended;
   String? plain;
@@ -40,53 +40,21 @@ String? filenameFromContentDisposition(String value) {
   return _lastPathComponent(extended) ?? _lastPathComponent(plain);
 }
 
-/// Decodes an RFC 8187 `ext-value` such as `UTF-8''%E2%82%AC%20rates`, or
-/// returns `null` if [value] isn't a valid one in UTF-8 or ISO-8859-1.
 String? _decodeExtendedValue(String value) {
   final match = _extendedValue.firstMatch(value);
-  if (match == null) {
+  final encoding = Encoding.getByName(match?[1]);
+  if (match == null || encoding == null) {
     return null;
   }
-  final bytes = _percentDecode(match[2]!);
-  if (bytes == null) {
+  try {
+    // In an ext-value, `+` is a plus sign, not a space as in a query.
+    return Uri.decodeQueryComponent(
+      match[2]!.replaceAll('+', '%2B'),
+      encoding: encoding,
+    );
+  } on FormatException {
     return null;
   }
-  switch (match[1]!.toLowerCase()) {
-    case 'utf-8':
-      try {
-        return utf8.decode(bytes);
-      } on FormatException {
-        return null;
-      }
-    case 'iso-8859-1':
-      return latin1.decode(bytes);
-  }
-  return null;
-}
-
-/// Decodes the `%XX` escapes in [value] to bytes, or returns `null` if
-/// [value] has an invalid escape or a character outside ASCII.
-List<int>? _percentDecode(String value) {
-  final bytes = <int>[];
-  for (var i = 0; i < value.length; i++) {
-    final unit = value.codeUnitAt(i);
-    if (unit == 0x25) {
-      if (i + 3 > value.length) {
-        return null;
-      }
-      final hex = value.substring(i + 1, i + 3);
-      if (!_hexByte.hasMatch(hex)) {
-        return null;
-      }
-      bytes.add(int.parse(hex, radix: 16));
-      i += 2;
-    } else if (unit < 0x80) {
-      bytes.add(unit);
-    } else {
-      return null;
-    }
-  }
-  return bytes;
 }
 
 /// The part of [path] after its last `/` or `\`, without surrounding white

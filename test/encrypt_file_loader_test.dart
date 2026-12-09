@@ -514,13 +514,13 @@ void main() {
   });
 }
 
-/// The busy timeout of [executor], in milliseconds.
 Future<Object?> _busyTimeout(QueryExecutor executor) async {
   final rows = await executor.runSelect('PRAGMA busy_timeout;', const []);
   return rows.single['timeout'];
 }
 
-/// Uses a loader on [executor], and drops it without closing it.
+/// Uses a loader on [executor], and drops it without closing it: once this
+/// returns, nothing refers to the loader.
 Future<void> _useAndDrop(QueryExecutor executor) async {
   await EncryptFileLoader.withExecutor(executor).deleteAll();
 }
@@ -542,17 +542,11 @@ Future<void> _collectGarbage() async {
   }
 }
 
-/// A local HTTP server that serves the files in `fixture/`, and records the
-/// paths it was asked for.
 class _FixtureServer {
   _FixtureServer._(this._server);
 
   final HttpServer _server;
-
-  /// The paths of the requests, in order.
   final List<String> requests = [];
-
-  /// The ports of the clients of the requests, in order.
   final List<int> clientPorts = [];
 
   /// When set, responses wait for this future.
@@ -566,20 +560,16 @@ class _FixtureServer {
     return server;
   }
 
-  /// The URL of this server, without a path.
   String get origin => 'http://${_server.address.host}:${_server.port}';
 
-  /// The URL of [path] on this server.
   String url(String path) => '$origin/$path';
 
-  /// Completes once the server has received [count] requests.
   Future<void> waitForRequests(int count) async {
     while (requests.length < count) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   }
 
-  /// Completes once no client is connected to the server.
   Future<void> waitForNoConnections() async {
     while (_server.connectionsInfo().total > 0) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -609,7 +599,6 @@ class _FixtureServer {
   }
 }
 
-/// A [MockClient] that records whether it was closed.
 class _RecordingClient extends MockClient {
   _RecordingClient(super.fn);
 
@@ -622,7 +611,6 @@ class _RecordingClient extends MockClient {
   }
 }
 
-/// Counts how often the executor is closed.
 class _CloseCounter extends QueryInterceptor {
   int closeCount = 0;
 
@@ -633,7 +621,6 @@ class _CloseCounter extends QueryInterceptor {
   }
 }
 
-/// Records the databases that use the executor.
 class _OpenRecorder extends QueryInterceptor {
   final Set<QueryExecutorUser> users = {};
 

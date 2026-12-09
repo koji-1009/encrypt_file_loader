@@ -148,20 +148,10 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
 }
 
 class Cache extends DataClass implements Insertable<Cache> {
-  /// primary key
-  /// server url
   final String url;
-
-  /// grouping key
   final String group;
-
-  /// downloaded data
   final Uint8List bytes;
-
-  /// filename (nullable)
   final String? filename;
-
-  /// last edited date and time
   final DateTime updated;
   const Cache({
     required this.url,

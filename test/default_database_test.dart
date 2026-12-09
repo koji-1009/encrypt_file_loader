@@ -8,7 +8,6 @@ import 'package:encrypt_file_loader/src/drift/open_connection.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
-/// Answers `getTemporaryDirectory()` with [_temporaryPath].
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this._temporaryPath);
 
@@ -18,7 +17,6 @@ class _FakePathProvider extends PathProviderPlatform {
   Future<String?> getTemporaryPath() async => _temporaryPath;
 }
 
-/// Opens a connection without running any migration.
 class _NoMigration implements QueryExecutorUser {
   @override
   int get schemaVersion => 1;
@@ -30,7 +28,6 @@ class _NoMigration implements QueryExecutorUser {
   ) async {}
 }
 
-/// Serves the files in `fixture/` on a local port.
 Future<HttpServer> _serveFixtures() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) async {
@@ -50,7 +47,7 @@ void main() {
       'http://${server.address.host}:${server.port}/$path';
 
   File databaseFile(Directory directory, String name) =>
-      File('${directory.path}${Platform.pathSeparator}$name.sqlite');
+      File.fromUri(directory.uri.resolve('$name.sqlite'));
 
   setUp(() async {
     temporary = await Directory.systemTemp.createTemp('encrypt_file_loader');
@@ -97,7 +94,7 @@ void main() {
   test('loaders whose functions return the same directory share one '
       'database', () async {
     final directory = await temporary.createTemp('shared');
-    final link = Link('${temporary.path}${Platform.pathSeparator}link');
+    final link = Link.fromUri(temporary.uri.resolve('link'));
     await link.create(directory.path);
 
     final first = EncryptFileLoader(
@@ -192,9 +189,9 @@ void main() {
     final connection = location.open();
     addTearDown(connection.close);
 
-    // No migration runs, so only the setup that the package passes to
-    // drift_flutter can have set the timeout. drift runs that setup before it
-    // reads the schema version.
+    // With no migration, only the setup that the package passes to
+    // drift_flutter, which drift runs before it reads the schema version, can
+    // set the timeout.
     await connection.ensureOpen(_NoMigration());
     final rows = await connection.runSelect('PRAGMA busy_timeout;', const []);
     expect(rows.single['timeout'], 5000);

@@ -57,6 +57,13 @@ void main() {
     );
   });
 
+  test('a plus sign in filename* is not a space', () {
+    expect(
+      filenameFromContentDisposition("attachment; filename*=UTF-8''C++.txt"),
+      'C++.txt',
+    );
+  });
+
   test('an invalid filename* falls back to filename', () {
     for (final extended in [
       "UTF-8''%ZZ.txt",
