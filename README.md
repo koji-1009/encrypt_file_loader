@@ -42,15 +42,15 @@ By default, the response body is the file. If the server sends the file as a JSO
 
 `loadAndDecrypt` returns one of these results:
 
-| Result                  | Meaning                                                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `LoaderSuccess`         | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                                       |
-| `LoaderDecryptError`    | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                                  |
-| `LoaderFailed`          | The server responded with a status other than 200.                                                                                                                                         |
-| `LoaderConnectionError` | No response was received, for example because the server couldn't be reached. On the web, every `ClientException` of package:http, such as a blocked cross-origin request, is this result. |
-| `LoaderUrlError`        | On other platforms, a `ClientException` of package:http that isn't a `SocketException`, for example because the response wasn't valid HTTP.                                                |
-| `LoaderFormatError`     | A `FormatException`, for example because a response read with `ResponseType.bodyText` isn't a JSON array of integers from 0 to 255.                                                        |
-| `LoaderEmpty`           | The file was loaded, but it was deleted from the cache before it was read.                                                                                                                 |
+| Result                  | Meaning                                                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LoaderSuccess`         | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                                                                   |
+| `LoaderDecryptError`    | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                                                              |
+| `LoaderFailed`          | The server responded with a status other than 200.                                                                                                                                                                     |
+| `LoaderConnectionError` | The [fetcher](#using-your-own-http-client) received no response, for example because the server couldn't be reached, and threw a `FetchConnectionException`. On the web, this includes a blocked cross-origin request. |
+| `LoaderUrlError`        | The fetcher threw an exception other than a `FetchConnectionException` or a `FormatException`.                                                                                                                         |
+| `LoaderFormatError`     | A `FormatException`, for example because a response read with `ResponseType.bodyText` isn't a JSON array of integers from 0 to 255.                                                                                    |
+| `LoaderEmpty`           | The file was loaded, but it was deleted from the cache before it was read.                                                                                                                                             |
 
 Only files that were downloaded are cached, so the next call for a URL whose download failed downloads it again.
 
@@ -137,21 +137,70 @@ final loader = EncryptFileLoader.withExecutor(executor);
 
 ## Using your own HTTP client
 
-Both constructors take a `Client` from [http](https://pub.dev/packages/http) as `client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
+A loader downloads files with a `FileFetcher`, which sends a GET request and returns the status code, the body and the `Content-Disposition` header of the response. Both constructors take one as `fetcher`. Without `fetcher`, the loader uses an `HttpFileFetcher` with a `Client` from [http](https://pub.dev/packages/http) that the loader creates, uses for all of its downloads, and closes in `close()`.
+
+To use your own `Client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests, pass it in an `HttpFileFetcher`. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
 
 ```dart
 final client = http.Client();
-final loader = EncryptFileLoader(client: client);
+final loader = EncryptFileLoader(fetcher: HttpFileFetcher(client));
 
 // When no loader uses the client anymore:
 await loader.close();
 client.close();
 ```
 
-* The loader doesn't close the client: close it yourself when no loader uses it anymore.
-* Without `client`, the loader creates its own client, uses it for all of its downloads, and closes it in `close()`.
-* The client isn't part of the database settings, so loaders that share a database can use different clients.
-* Loads of the same URL that run at the same time, on loaders that share a database and use the same client, share one download, which stores the file with the `responseType` and `group` of the call that started it. Each loader that you create without `client` has its own client, so its loads share downloads only with each other.
+`HttpFileFetcher` throws a `FetchConnectionException` for every `ClientException`, which package:http throws when it fails to communicate with the server, and for every `IOException`, such as a `HandshakeException`.
+
+To use another HTTP client, implement `FileFetcher`. `get` returns the response whatever its status code, and throws a `FetchConnectionException` when no response was received. The loader returns a `FormatException` as a `LoaderFormatError` and any other exception as a `LoaderUrlError`, and it rethrows errors. For example, with [dio](https://pub.dev/packages/dio):
+
+```dart
+import 'dart:typed_data';
+
+// dio has a ResponseType of its own.
+import 'package:dio/dio.dart' as dio;
+import 'package:encrypt_file_loader/encrypt_file_loader.dart';
+
+class DioFileFetcher implements FileFetcher {
+  const DioFileFetcher(this.client);
+
+  final dio.Dio client;
+
+  @override
+  Future<FetchResponse> get(Uri url) async {
+    try {
+      final response = await client.getUri<Uint8List>(
+        url,
+        options: dio.Options(
+          responseType: dio.ResponseType.bytes,
+          validateStatus: (_) => true,
+        ),
+      );
+      return FetchResponse(
+        statusCode: response.statusCode!,
+        bodyBytes: response.data!,
+        contentDisposition: response.headers.value('content-disposition'),
+      );
+    } on dio.DioException catch (error) {
+      switch (error.type) {
+        case dio.DioExceptionType.connectionTimeout ||
+            dio.DioExceptionType.sendTimeout ||
+            dio.DioExceptionType.receiveTimeout ||
+            dio.DioExceptionType.connectionError:
+          throw FetchConnectionException(error);
+        default:
+          rethrow;
+      }
+    }
+  }
+}
+
+final loader = EncryptFileLoader(fetcher: DioFileFetcher(dio.Dio()));
+```
+
+* The loader doesn't close the client of a fetcher: close it yourself when no loader uses it anymore.
+* The fetcher isn't part of the database settings, so loaders that share a database can use different fetchers.
+* Loads of the same URL that run at the same time, on loaders that share a database and use equal fetchers, share one download, which stores the file with the `responseType` and `group` of the call that started it. `HttpFileFetcher`s are equal when they use the same client. Each loader that you create without `fetcher` has its own client, so its loads share downloads only with each other.
 
 ## Web
 
@@ -162,7 +211,7 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 * Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
 * The methods of a closed loader throw a `StateError`.
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing. Switches over `LoaderResult` that list every class must add it.
-* Failures that 5.x threw as a `ClientException` of package:http are results now. On the web, where the browser reports every failure to get a response that way, they are a `LoaderConnectionError`. On other platforms, they are a `LoaderUrlError`, for example when the response isn't valid HTTP.
+* Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderConnectionError` now.
 * With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `LoaderFormatError`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits.
 * The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, and a file name is only the part after the last `/` or `\`.
 * On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
