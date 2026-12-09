@@ -95,6 +95,8 @@ class EncryptFileLoader {
 
   final _Resources _resources;
 
+  /// Downloads and caches the file at [url] like [load], and decrypts the
+  /// cached file with [type].
   Future<LoaderResult> loadAndDecrypt({
     required String url,
     required CryptoType type,
