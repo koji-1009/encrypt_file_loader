@@ -4,7 +4,6 @@ import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:encrypt_file_loader/src/drift/filename.dart'
     show setBusyTimeout;
-import 'package:encrypt_file_loader/src/drift/legacy_web_cache.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// Settings of a database that the package opens itself.
@@ -50,8 +49,6 @@ Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
     final web = DriftWebOptions(
       sqlite3Wasm: config.sqlite3Wasm,
       driftWorker: config.driftWorker,
-      // Called only when the database doesn't exist yet.
-      initializeDatabase: () => restoreLegacyWebCache(name),
     );
     return DatabaseLocation(
       key: name,
