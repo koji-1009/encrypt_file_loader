@@ -45,10 +45,25 @@ class LoaderUrlError implements LoaderResult {
   const LoaderUrlError();
 }
 
-/// Load is failed by FormatException
+/// Load is failed by FormatException, for example because a response read
+/// with [ResponseType.bodyText] isn't a JSON array of integers from 0 to 255.
 @immutable
 class LoaderFormatError implements LoaderResult {
   const LoaderFormatError();
+}
+
+/// The file was loaded, but it couldn't be decrypted, for example because the
+/// key is wrong or the file is damaged.
+@immutable
+class LoaderDecryptError implements LoaderResult {
+  const LoaderDecryptError({required this.error, required this.stackTrace});
+
+  /// The error that decrypting threw, such as an `OperationError` of
+  /// package:webcrypto.
+  final Object error;
+
+  /// Where [error] was thrown.
+  final StackTrace stackTrace;
 }
 
 /// Result pattern on [EncryptFileLoader.load]
@@ -68,6 +83,7 @@ enum LoadResult {
   /// `ClientException` of package:http other than SocketException
   urlError,
 
-  /// FormatException
+  /// FormatException, for example because a response read with
+  /// [ResponseType.bodyText] isn't a JSON array of integers from 0 to 255
   formatError,
 }

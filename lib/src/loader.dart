@@ -140,10 +140,17 @@ class EncryptFileLoader {
           return const LoaderEmpty();
         }
 
-        final decrypted = await type.decrypt(
-          bytes: cache.bytes,
-          filename: cache.filename,
-        );
+        final DecryptResult decrypted;
+        try {
+          decrypted = await type.decrypt(
+            bytes: cache.bytes,
+            filename: cache.filename,
+          );
+        } on Object catch (error, stackTrace) {
+          // webcrypto throws Errors as well as Exceptions, such as an
+          // OperationError for a wrong key.
+          return LoaderDecryptError(error: error, stackTrace: stackTrace);
+        }
         return LoaderSuccess(
           data: decrypted.data,
           filename: decrypted.filename,
@@ -221,9 +228,7 @@ class EncryptFileLoader {
         group: group,
         bytes: switch (responseType) {
           ResponseType.bodyBytes => response.bodyBytes,
-          ResponseType.bodyText => Uint8List.fromList(
-            (jsonDecode(response.body) as List).cast<int>(),
-          ),
+          ResponseType.bodyText => _bytesFromJson(response.body),
         },
         filename: _filename(response, uri),
       );
@@ -239,6 +244,11 @@ class EncryptFileLoader {
   }
 
   /// Get [DecryptResult] from db, and decrypt by [CryptoType].
+  ///
+  /// Returns `null` if the file isn't cached. If the file can't be decrypted,
+  /// for example because the key is wrong, throws the error that decrypting
+  /// threw, such as an `OperationError` of package:webcrypto. Use
+  /// [loadAndDecrypt] to get that error as a [LoaderDecryptError] instead.
   Future<DecryptResult?> getData({
     required String url,
     required CryptoType type,
@@ -318,6 +328,26 @@ final class _Resources {
       _ownClient?.close();
     }
   }
+}
+
+/// The bytes in [body], which must be a JSON array of integers from 0 to 255.
+///
+/// Throws a [FormatException] if [body] is anything else.
+Uint8List _bytesFromJson(String body) {
+  final Object? json = jsonDecode(body);
+  if (json is! List<Object?>) {
+    throw const FormatException('Expected a JSON array of bytes');
+  }
+
+  final bytes = Uint8List(json.length);
+  for (var i = 0; i < json.length; i++) {
+    final value = json[i];
+    if (value is! int || value < 0 || value > 255) {
+      throw FormatException('Expected a byte at index $i, but got $value');
+    }
+    bytes[i] = value;
+  }
+  return bytes;
 }
 
 /// The name of a downloaded file: the one that the `Content-Disposition`

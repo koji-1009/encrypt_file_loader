@@ -283,6 +283,82 @@ void main() {
     );
   });
 
+  test('a bodyText response that is not an array of bytes is a '
+      'LoaderFormatError', () async {
+    final bodies = [
+      'not json',
+      '{"bytes": [1, 2]}',
+      '["1"]',
+      '[1.5]',
+      '[256]',
+      '[-1]',
+      '[1, null]',
+    ];
+    for (final body in bodies) {
+      final mocked = EncryptFileLoader.withExecutor(
+        executor,
+        client: MockClient((request) async => http.Response(body, 200)),
+      );
+      final url = 'https://example.com/${Uri.encodeComponent(body)}';
+
+      expect(
+        await mocked.loadAndDecrypt(
+          url: url,
+          type: const TypePlain(),
+          responseType: ResponseType.bodyText,
+        ),
+        isA<LoaderFormatError>(),
+        reason: body,
+      );
+      expect(
+        await mocked.getData(url: url, type: const TypePlain()),
+        isNull,
+        reason: body,
+      );
+      await mocked.close();
+    }
+  });
+
+  test('a bodyText response with bytes from 0 to 255 is stored', () async {
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      client: MockClient((request) async => http.Response('[0, 1, 255]', 200)),
+    );
+    addTearDown(mocked.close);
+
+    final result = await mocked.loadAndDecrypt(
+      url: 'https://example.com/bytes',
+      type: const TypePlain(),
+      responseType: ResponseType.bodyText,
+    );
+
+    expect(
+      result,
+      isA<LoaderSuccess>().having((result) => result.data, 'data', [0, 1, 255]),
+    );
+  });
+
+  test('a file that cannot be decrypted is a LoaderDecryptError', () async {
+    final url = server.url('aes_cbc.json');
+    final wrongKey = await AesCbcSecretKey.importRawKey(List.filled(16, 0));
+    final type = TypeAesCbc(key: wrongKey, iv: Uint8List.fromList(_aesCbcIv));
+
+    expect(
+      await loader.loadAndDecrypt(
+        url: url,
+        type: type,
+        responseType: ResponseType.bodyText,
+      ),
+      isA<LoaderDecryptError>()
+          .having((result) => result.error, 'error', isA<OperationError>())
+          .having((result) => result.stackTrace, 'stackTrace', isNotNull),
+    );
+    await expectLater(
+      loader.getData(url: url, type: type),
+      throwsA(isA<OperationError>()),
+    );
+  });
+
   test('delete methods return the number of deleted rows', () async {
     await loader.load(url: server.url('plain.json'), group: 'a');
     await loader.load(
