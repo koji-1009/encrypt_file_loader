@@ -6,39 +6,23 @@ import 'package:encrypt_file_loader/src/drift/filename.dart';
 import 'package:encrypt_file_loader/src/drift/open_connection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-/// The names that [DatabaseLease.named] accepts.
 final _validName = RegExp(r'^[A-Za-z0-9_]+$');
 
-/// Package-managed databases that leases claim, by [DatabaseLocation.key].
 final _byKey = <String, SharedDatabase>{};
 
-/// Databases on injected executors that leases claim, by executor.
 final _byExecutor = Map<QueryExecutor, SharedDatabase>.identity();
 
-/// The closes of package-managed databases that are still running, by
-/// [DatabaseLocation.key].
-///
-/// A database opens only after the previous close of its key has completed.
-/// Their errors are ignored: they are reported to the caller of the close,
-/// and only the order of closing and opening matters here.
+/// The closes that are still running, by key: a database opens only after
+/// the previous close of its key has completed.
 final _closingByKey = <String, Future<void>>{};
 
-/// The number of closes of package-managed databases that are still running.
 @visibleForTesting
 int get runningCloseCount => _closingByKey.length;
 
-/// A loader's claim on a database that loaders share.
-///
-/// The claim is made when the database is first used, so a lease that is
-/// never used doesn't open anything.
+/// A loader's claim on a database that loaders share, made when the database
+/// is first used, so that a lease that is never used opens nothing.
 final class DatabaseLease {
-  /// Claims the package-managed database that [config] describes.
-  ///
-  /// Leases share one database if [locate] finds the same
-  /// [DatabaseLocation.key] for them. Tests pass their own [locate].
-  ///
-  /// Throws an [ArgumentError] if the name isn't made of letters, digits and
-  /// underscores.
+  /// Tests pass their own [locate].
   DatabaseLease.named(
     DatabaseConfig config, {
     Future<DatabaseLocation> Function(DatabaseConfig config) locate =
@@ -53,10 +37,6 @@ final class DatabaseLease {
     }
   }
 
-  /// Claims the database on [executor].
-  ///
-  /// Leases with the same [executor] object share one database. [executor]
-  /// stays open when the database is closed: closing it is up to the caller.
   DatabaseLease.executor(QueryExecutor executor)
     : _claim = (() async => _claimExecutor(executor));
 
@@ -66,9 +46,6 @@ final class DatabaseLease {
   int _running = 0;
   Completer<void>? _idle;
 
-  /// Runs [action] on the shared database, which is claimed first if needed.
-  ///
-  /// Fails with a [StateError] after [release] has been called.
   Future<T> run<T>(Future<T> Function(SharedDatabase shared) action) async {
     if (_released != null) {
       throw StateError(
@@ -88,8 +65,7 @@ final class DatabaseLease {
     }
   }
 
-  /// Makes the claim, and forgets it if it fails, so that the next run tries
-  /// again.
+  /// Forgets a failed claim, so that the next run tries again.
   Future<SharedDatabase> _claimOnce() async {
     try {
       return await _claim();
@@ -99,10 +75,6 @@ final class DatabaseLease {
     }
   }
 
-  /// Releases this lease once its runs are done, and closes the database if
-  /// no other lease claims it.
-  ///
-  /// Calling this again returns the future of the first call.
   Future<void> release() => _released ??= _release();
 
   Future<void> _release() async {
@@ -117,7 +89,6 @@ final class DatabaseLease {
   }
 }
 
-/// A database that leases share.
 final class SharedDatabase {
   SharedDatabase._({
     required this.settings,
@@ -126,32 +97,18 @@ final class SharedDatabase {
     required this._onUnused,
   });
 
-  /// The settings that every lease of the database must share, or `null` if
-  /// there are none.
   final Object? settings;
-
-  /// Opens the database when it is first used.
   final Future<Database> Function() _open;
-
-  /// Closes the database when it was never used.
   final Future<void> Function() _closeUnopened;
-
-  /// Called with the close of the database when no lease claims it anymore.
   final void Function(Future<void> closing) _onUnused;
   int _claims = 0;
   Future<Database>? _database;
-
-  /// The operations that are running on the database, by key.
   final _running = <Object, Future<Object?>>{};
 
-  /// The database, opened when it is first used.
   Future<Database> get database => _database ??= _open();
 
-  /// Joins the operation with [key] that is running on the database, or else
-  /// runs [start] as that operation.
-  ///
-  /// Loaders use this to share one download of a file instead of downloading
-  /// it once for each call.
+  /// Returns the future of the running call with [key], or else runs [start]
+  /// as that call, so that loaders share one download of a file.
   Future<T> join<T>(Object key, Future<T> Function() start) {
     if (_running[key] case final Future<T> running) {
       return running;
@@ -172,7 +129,6 @@ final class SharedDatabase {
     return this;
   }
 
-  /// Removes a claim, and closes the database when no claim is left.
   Future<void> _removeClaim() {
     _claims--;
     if (_claims > 0) {
@@ -194,7 +150,6 @@ final class SharedDatabase {
   }
 }
 
-/// Claims the package-managed database at [location].
 SharedDatabase _claimLocation(DatabaseLocation location) {
   final key = location.key;
   final existing = _byKey[key];
@@ -236,7 +191,6 @@ SharedDatabase _claimLocation(DatabaseLocation location) {
   return shared._addClaim();
 }
 
-/// Claims the database on the injected [executor].
 SharedDatabase _claimExecutor(QueryExecutor executor) {
   final shared = _byExecutor[executor] ??= SharedDatabase._(
     settings: null,
@@ -249,15 +203,11 @@ SharedDatabase _claimExecutor(QueryExecutor executor) {
   return shared._addClaim();
 }
 
-/// Creates a database on [executor], without drift's warning about databases
-/// of the same class.
-///
-/// drift warns because two databases that run queries on one executor corrupt
-/// it. Leases never do that: a package-managed database gets its own executor,
-/// and a new database on an injected executor is created only after every
-/// lease of the previous one has been released, so none of its queries is
-/// running. Databases on different executors, which drift also warns about,
-/// are expected.
+/// Creates a database on [executor] without drift's warning about several
+/// databases of the same class. The warning is about databases that run
+/// queries on one executor, which leases never do: a package-managed database
+/// gets its own executor, and a new database on an injected executor is
+/// created only after every lease of the previous one has been released.
 Database _newDatabase(QueryExecutor executor) {
   final dontWarn = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -268,13 +218,11 @@ Database _newDatabase(QueryExecutor executor) {
   }
 }
 
-/// Leaves the executor open when the database on it is closed.
 final class _LeaveOpen extends QueryInterceptor {
   @override
   Future<void> close(QueryExecutor inner) async {}
 }
 
-/// Completes when [future] completes, whether it succeeds or fails.
 Future<void> _ignoreErrors(Future<void> future) async {
   try {
     await future;

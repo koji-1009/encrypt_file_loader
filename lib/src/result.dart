@@ -3,10 +3,10 @@ library;
 
 import 'package:flutter/foundation.dart';
 
-/// Result pattern on [EncryptFileLoader.loadAndDecrypt]
+/// The result of [EncryptFileLoader.loadAndDecrypt].
 sealed class LoaderResult {}
 
-/// Load is success
+/// The file was loaded and decrypted.
 @immutable
 class LoaderSuccess implements LoaderResult {
   const LoaderSuccess({required this.data, required this.filename});
@@ -15,41 +15,40 @@ class LoaderSuccess implements LoaderResult {
   final String? filename;
 }
 
-/// Load is success but data is empty
+/// The file was loaded, but it was deleted from the cache before it was read.
 @immutable
 class LoaderEmpty implements LoaderResult {
   const LoaderEmpty();
 }
 
-/// Load is failed
+/// The server responded with a status other than 200.
 @immutable
 class LoaderFailed implements LoaderResult {
   const LoaderFailed();
 }
 
-/// Load is failed because no response was received, for example because the
-/// server could not be reached.
+/// No response was received, for example because the server could not be
+/// reached.
 ///
 /// On the web, the browser reports every such failure, including a blocked
 /// cross-origin request, as a `ClientException` of package:http. On other
-/// platforms, these failures are a SocketException.
+/// platforms, these failures are a `SocketException`.
 @immutable
 class LoaderConnectionError implements LoaderResult {
   const LoaderConnectionError();
 }
 
-/// Load is failed by a `ClientException` of package:http other than a
-/// SocketException, for example because the response was not valid HTTP.
+/// A `ClientException` of package:http that isn't a `SocketException`, for
+/// example because the response wasn't valid HTTP.
 ///
-/// This happens only on platforms other than the web: on the web, a
-/// `ClientException` is a [LoaderConnectionError].
+/// On the web, a `ClientException` is a [LoaderConnectionError] instead.
 @immutable
 class LoaderUrlError implements LoaderResult {
   const LoaderUrlError();
 }
 
-/// Load is failed by FormatException, for example because a response read
-/// with [ResponseType.bodyText] isn't a JSON array of integers from 0 to 255.
+/// A `FormatException`, for example because a response read with
+/// [ResponseType.bodyText] isn't a JSON array of integers from 0 to 255.
 @immutable
 class LoaderFormatError implements LoaderResult {
   const LoaderFormatError();
@@ -65,30 +64,26 @@ class LoaderDecryptError implements LoaderResult {
   /// package:webcrypto.
   final Object error;
 
-  /// Where [error] was thrown.
   final StackTrace stackTrace;
 }
 
-/// Result pattern on [EncryptFileLoader.load]
+/// The result of [EncryptFileLoader.load].
 enum LoadResult {
-  /// data is cached
+  /// The file was cached already.
   cached,
 
-  /// data is loaded from server
+  /// The file was downloaded and cached.
   load,
 
-  /// failed request
+  /// See [LoaderFailed].
   failed,
 
-  /// No response was received: a SocketException, or on the web, a
-  /// `ClientException` of package:http
+  /// See [LoaderConnectionError].
   connectionError,
 
-  /// `ClientException` of package:http other than SocketException, on
-  /// platforms other than the web
+  /// See [LoaderUrlError].
   urlError,
 
-  /// FormatException, for example because a response read with
-  /// [ResponseType.bodyText] isn't a JSON array of integers from 0 to 255
+  /// See [LoaderFormatError].
   formatError,
 }

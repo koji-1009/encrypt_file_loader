@@ -12,7 +12,6 @@ Future<Directory> _systemTemp() async => Directory.systemTemp;
 
 var _nameCount = 0;
 
-/// A config with a name that no other test uses.
 DatabaseConfig _uniqueConfig() => (
   name: 'lease_test_${_nameCount++}',
   databaseDirectory: _systemTemp,
@@ -20,8 +19,6 @@ DatabaseConfig _uniqueConfig() => (
   driftWorker: Uri.parse('drift_worker.js'),
 );
 
-/// Finds a database whose key is the name of the config, and opens it with
-/// [open].
 Future<DatabaseLocation> Function(DatabaseConfig) _locate(
   QueryExecutor Function() open, {
   Object? settings,
@@ -29,7 +26,6 @@ Future<DatabaseLocation> Function(DatabaseConfig) _locate(
     (config) async =>
         DatabaseLocation(key: config.name, settings: settings, open: open);
 
-/// Finds an in-memory database whose key is the name of the config.
 final _memory = _locate(NativeDatabase.memory);
 
 Future<void> _releaseQuietly(DatabaseLease lease) async {
@@ -322,7 +318,6 @@ void main() {
   });
 }
 
-/// Counts how often the executor is closed.
 class _CloseCounter extends QueryInterceptor {
   int closeCount = 0;
 
@@ -333,7 +328,6 @@ class _CloseCounter extends QueryInterceptor {
   }
 }
 
-/// Closes the executor only once [_gate] completes.
 class _BlockingClose extends QueryInterceptor {
   _BlockingClose(this._gate);
 
@@ -346,7 +340,6 @@ class _BlockingClose extends QueryInterceptor {
   }
 }
 
-/// Closes the executor, then fails.
 class _FailingClose extends QueryInterceptor {
   @override
   Future<void> close(QueryExecutor inner) async {
