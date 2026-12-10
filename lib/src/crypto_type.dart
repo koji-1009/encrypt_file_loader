@@ -6,14 +6,14 @@ sealed class CryptoType {}
 
 /// A file that isn't encrypted.
 @immutable
-class TypePlain implements CryptoType {
+final class TypePlain implements CryptoType {
   // Only const expressions create it, and they don't run the constructor.
   const TypePlain(); // coverage:ignore-line
 }
 
 /// Decrypted with [AesCbcSecretKey.decryptBytes].
 @immutable
-class TypeAesCbc implements CryptoType {
+final class TypeAesCbc implements CryptoType {
   const TypeAesCbc({required this.key, required this.iv});
 
   final AesCbcSecretKey key;
@@ -22,7 +22,7 @@ class TypeAesCbc implements CryptoType {
 
 /// Decrypted with [AesCtrSecretKey.decryptBytes].
 @immutable
-class TypeAesCtr implements CryptoType {
+final class TypeAesCtr implements CryptoType {
   const TypeAesCtr({
     required this.key,
     required this.counter,
@@ -37,7 +37,7 @@ class TypeAesCtr implements CryptoType {
 /// Decrypted with [AesGcmSecretKey.decryptBytes], after [authTag], if given,
 /// is appended to the encrypted bytes.
 @immutable
-class TypeAesGcm implements CryptoType {
+final class TypeAesGcm implements CryptoType {
   const TypeAesGcm({
     required this.key,
     required this.iv,
@@ -55,7 +55,7 @@ class TypeAesGcm implements CryptoType {
 
 /// Decrypted with [RsaOaepPrivateKey.decryptBytes].
 @immutable
-class TypeRsaOaep implements CryptoType {
+final class TypeRsaOaep implements CryptoType {
   const TypeRsaOaep({required this.key, this.label});
 
   final RsaOaepPrivateKey key;
