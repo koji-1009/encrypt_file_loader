@@ -59,8 +59,26 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
   @override
-  List<GeneratedColumn> get $columns => [url, group, bytes, filename, updated];
+  late final GeneratedColumn<DateTime> expiresAt = GeneratedColumn<DateTime>(
+    'expires_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    url,
+    group,
+    bytes,
+    filename,
+    updated,
+    expiresAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -111,6 +129,12 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
     } else if (isInserting) {
       context.missing(_updatedMeta);
     }
+    if (data.containsKey('expires_at')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expires_at']!, _expiresAtMeta),
+      );
+    }
     return context;
   }
 
@@ -140,6 +164,10 @@ class $CachesTable extends Caches with TableInfo<$CachesTable, Cache> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}updated'],
       )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}expires_at'],
+      ),
     );
   }
 
@@ -155,12 +183,14 @@ class Cache extends DataClass implements Insertable<Cache> {
   final Uint8List bytes;
   final String? filename;
   final DateTime updated;
+  final DateTime? expiresAt;
   const Cache({
     required this.url,
     required this.group,
     required this.bytes,
     this.filename,
     required this.updated,
+    this.expiresAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -172,6 +202,9 @@ class Cache extends DataClass implements Insertable<Cache> {
       map['filename'] = Variable<String>(filename);
     }
     map['updated'] = Variable<DateTime>(updated);
+    if (!nullToAbsent || expiresAt != null) {
+      map['expires_at'] = Variable<DateTime>(expiresAt);
+    }
     return map;
   }
 
@@ -184,6 +217,9 @@ class Cache extends DataClass implements Insertable<Cache> {
           ? const Value.absent()
           : Value(filename),
       updated: Value(updated),
+      expiresAt: expiresAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expiresAt),
     );
   }
 
@@ -198,6 +234,7 @@ class Cache extends DataClass implements Insertable<Cache> {
       bytes: serializer.fromJson<Uint8List>(json['bytes']),
       filename: serializer.fromJson<String?>(json['filename']),
       updated: serializer.fromJson<DateTime>(json['updated']),
+      expiresAt: serializer.fromJson<DateTime?>(json['expiresAt']),
     );
   }
   @override
@@ -209,6 +246,7 @@ class Cache extends DataClass implements Insertable<Cache> {
       'bytes': serializer.toJson<Uint8List>(bytes),
       'filename': serializer.toJson<String?>(filename),
       'updated': serializer.toJson<DateTime>(updated),
+      'expiresAt': serializer.toJson<DateTime?>(expiresAt),
     };
   }
 
@@ -218,12 +256,14 @@ class Cache extends DataClass implements Insertable<Cache> {
     Uint8List? bytes,
     Value<String?> filename = const Value.absent(),
     DateTime? updated,
+    Value<DateTime?> expiresAt = const Value.absent(),
   }) => Cache(
     url: url ?? this.url,
     group: group ?? this.group,
     bytes: bytes ?? this.bytes,
     filename: filename.present ? filename.value : this.filename,
     updated: updated ?? this.updated,
+    expiresAt: expiresAt.present ? expiresAt.value : this.expiresAt,
   );
   Cache copyWithCompanion(CachesCompanion data) {
     return Cache(
@@ -232,6 +272,7 @@ class Cache extends DataClass implements Insertable<Cache> {
       bytes: data.bytes.present ? data.bytes.value : this.bytes,
       filename: data.filename.present ? data.filename.value : this.filename,
       updated: data.updated.present ? data.updated.value : this.updated,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
     );
   }
 
@@ -242,7 +283,8 @@ class Cache extends DataClass implements Insertable<Cache> {
           ..write('group: $group, ')
           ..write('bytes: $bytes, ')
           ..write('filename: $filename, ')
-          ..write('updated: $updated')
+          ..write('updated: $updated, ')
+          ..write('expiresAt: $expiresAt')
           ..write(')'))
         .toString();
   }
@@ -254,6 +296,7 @@ class Cache extends DataClass implements Insertable<Cache> {
     $driftBlobEquality.hash(bytes),
     filename,
     updated,
+    expiresAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -263,7 +306,8 @@ class Cache extends DataClass implements Insertable<Cache> {
           other.group == this.group &&
           $driftBlobEquality.equals(other.bytes, this.bytes) &&
           other.filename == this.filename &&
-          other.updated == this.updated);
+          other.updated == this.updated &&
+          other.expiresAt == this.expiresAt);
 }
 
 class CachesCompanion extends UpdateCompanion<Cache> {
@@ -272,6 +316,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
   final Value<Uint8List> bytes;
   final Value<String?> filename;
   final Value<DateTime> updated;
+  final Value<DateTime?> expiresAt;
   final Value<int> rowid;
   const CachesCompanion({
     this.url = const Value.absent(),
@@ -279,6 +324,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     this.bytes = const Value.absent(),
     this.filename = const Value.absent(),
     this.updated = const Value.absent(),
+    this.expiresAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CachesCompanion.insert({
@@ -287,6 +333,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     required Uint8List bytes,
     this.filename = const Value.absent(),
     required DateTime updated,
+    this.expiresAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : url = Value(url),
        group = Value(group),
@@ -298,6 +345,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     Expression<Uint8List>? bytes,
     Expression<String>? filename,
     Expression<DateTime>? updated,
+    Expression<DateTime>? expiresAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -306,6 +354,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
       if (bytes != null) 'bytes': bytes,
       if (filename != null) 'filename': filename,
       if (updated != null) 'updated': updated,
+      if (expiresAt != null) 'expires_at': expiresAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -316,6 +365,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     Value<Uint8List>? bytes,
     Value<String?>? filename,
     Value<DateTime>? updated,
+    Value<DateTime?>? expiresAt,
     Value<int>? rowid,
   }) {
     return CachesCompanion(
@@ -324,6 +374,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
       bytes: bytes ?? this.bytes,
       filename: filename ?? this.filename,
       updated: updated ?? this.updated,
+      expiresAt: expiresAt ?? this.expiresAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -346,6 +397,9 @@ class CachesCompanion extends UpdateCompanion<Cache> {
     if (updated.present) {
       map['updated'] = Variable<DateTime>(updated.value);
     }
+    if (expiresAt.present) {
+      map['expires_at'] = Variable<DateTime>(expiresAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -360,6 +414,7 @@ class CachesCompanion extends UpdateCompanion<Cache> {
           ..write('bytes: $bytes, ')
           ..write('filename: $filename, ')
           ..write('updated: $updated, ')
+          ..write('expiresAt: $expiresAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -383,6 +438,7 @@ typedef $$CachesTableCreateCompanionBuilder = CachesCompanion Function({
   required Uint8List bytes,
   Value<String?> filename,
   required DateTime updated,
+  Value<DateTime?> expiresAt,
   Value<int> rowid,
 });
 typedef $$CachesTableUpdateCompanionBuilder = CachesCompanion Function({
@@ -391,6 +447,7 @@ typedef $$CachesTableUpdateCompanionBuilder = CachesCompanion Function({
   Value<Uint8List> bytes,
   Value<String?> filename,
   Value<DateTime> updated,
+  Value<DateTime?> expiresAt,
   Value<int> rowid,
 });
 
@@ -424,6 +481,11 @@ class $$CachesTableFilterComposer extends Composer<_$Database, $CachesTable> {
 
   ColumnFilters<DateTime> get updated => $composableBuilder(
     column: $table.updated,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -460,6 +522,11 @@ class $$CachesTableOrderingComposer extends Composer<_$Database, $CachesTable> {
     column: $table.updated,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<DateTime> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CachesTableAnnotationComposer
@@ -485,6 +552,9 @@ class $$CachesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updated =>
       $composableBuilder(column: $table.updated, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
 }
 
 class $$CachesTableTableManager
@@ -520,6 +590,7 @@ class $$CachesTableTableManager
                 Value<Uint8List> bytes = const Value.absent(),
                 Value<String?> filename = const Value.absent(),
                 Value<DateTime> updated = const Value.absent(),
+                Value<DateTime?> expiresAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CachesCompanion(
                 url: url,
@@ -527,6 +598,7 @@ class $$CachesTableTableManager
                 bytes: bytes,
                 filename: filename,
                 updated: updated,
+                expiresAt: expiresAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -536,6 +608,7 @@ class $$CachesTableTableManager
                 required Uint8List bytes,
                 Value<String?> filename = const Value.absent(),
                 required DateTime updated,
+                Value<DateTime?> expiresAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CachesCompanion.insert(
                 url: url,
@@ -543,6 +616,7 @@ class $$CachesTableTableManager
                 bytes: bytes,
                 filename: filename,
                 updated: updated,
+                expiresAt: expiresAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

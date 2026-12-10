@@ -43,29 +43,17 @@ final class DatabaseLease {
   final Future<SharedDatabase> Function() _claim;
   Future<SharedDatabase>? _shared;
   Future<void>? _released;
-  int _running = 0;
-  Completer<void>? _idle;
 
-  Future<T> run<T>(Future<T> Function(SharedDatabase shared) action) async {
+  /// The database, claimed on first use. Its users must not use it once they
+  /// have called [release].
+  Future<SharedDatabase> get shared {
     if (_released != null) {
-      throw StateError(
-        'This EncryptFileLoader has been closed. '
-        'Create a new EncryptFileLoader to keep using the cache.',
-      );
+      throw StateError('This lease has been released.');
     }
-    _running++;
-    try {
-      return await action(await (_shared ??= _claimOnce()));
-    } finally {
-      _running--;
-      if (_running == 0) {
-        _idle?.complete();
-        _idle = null;
-      }
-    }
+    return _shared ??= _claimOnce();
   }
 
-  /// Forgets a failed claim, so that the next run tries again.
+  /// Forgets a failed claim, so that the next use tries again.
   Future<SharedDatabase> _claimOnce() async {
     try {
       return await _claim();
@@ -75,13 +63,11 @@ final class DatabaseLease {
     }
   }
 
+  /// Gives up the claim. Its users call it once they no longer use [shared],
+  /// so the claim has either been made or been forgotten.
   Future<void> release() => _released ??= _release();
 
   Future<void> _release() async {
-    if (_running > 0) {
-      await (_idle ??= Completer<void>()).future;
-    }
-    // With no run left, the claim has either been made or been forgotten.
     final shared = _shared;
     if (shared != null) {
       await (await shared)._removeClaim();
@@ -103,26 +89,8 @@ final class SharedDatabase {
   final void Function(Future<void> closing) _onUnused;
   int _claims = 0;
   Future<Database>? _database;
-  final _running = <Object, Future<Object?>>{};
 
   Future<Database> get database => _database ??= _open();
-
-  /// Returns the future of the running call with [key], or else runs [start]
-  /// as that call, so that loaders share one download of a file.
-  Future<T> join<T>(Object key, Future<T> Function() start) {
-    if (_running[key] case final Future<T> running) {
-      return running;
-    }
-
-    final started = start();
-    _running[key] = started;
-    started.whenComplete(() {
-      if (identical(_running[key], started)) {
-        _running.remove(key);
-      }
-    }).ignore();
-    return started;
-  }
 
   SharedDatabase _addClaim() {
     _claims++;

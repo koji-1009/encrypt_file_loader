@@ -53,9 +53,8 @@ class _MyHomePageState extends State<MyHomePage> {
             ElevatedButton(
               onPressed: () async {
                 final value = await _loader.loadAndDecrypt(
-                  url: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/plain.json',
+                  key: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/plain.json',
                   type: const TypePlain(),
-                  responseType: ResponseType.bodyBytes,
                 );
 
                 setState(() {
@@ -107,7 +106,7 @@ class _MyHomePageState extends State<MyHomePage> {
                 ]);
 
                 final value = await _loader.loadAndDecrypt(
-                  url: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/aes_cbc.json',
+                  key: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/aes_cbc.json',
                   type: TypeAesCbc(key: key, iv: iv),
                   responseType: ResponseType.bodyText,
                 );

@@ -1,14 +1,17 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:io' show Directory;
 
-import 'package:drift/drift.dart' show QueryExecutor, Value;
-import 'package:encrypt_file_loader/src/content_disposition.dart';
+import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:encrypt_file_loader/src/body.dart';
+import 'package:encrypt_file_loader/src/cache_store.dart';
+import 'package:encrypt_file_loader/src/clock.dart';
 import 'package:encrypt_file_loader/src/crypto_type.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
-import 'package:encrypt_file_loader/src/drift/filename.dart';
-import 'package:encrypt_file_loader/src/fetcher.dart';
-import 'package:encrypt_file_loader/src/http_file_fetcher.dart';
+import 'package:encrypt_file_loader/src/drift/drift_cache_store.dart';
+import 'package:encrypt_file_loader/src/http_file_source.dart';
+import 'package:encrypt_file_loader/src/response_type.dart';
 import 'package:encrypt_file_loader/src/result.dart';
+import 'package:encrypt_file_loader/src/source.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -16,25 +19,23 @@ import 'package:path_provider/path_provider.dart';
 /// A decrypted file and its name.
 typedef DecryptResult = ({Uint8List data, String? filename});
 
-/// How the response body holds the file.
-enum ResponseType {
-  /// The body is the file.
-  bodyBytes,
+/// The fetches that are running, by the cache they store in: the shared drift
+/// database, or the [CacheStore]. Within a cache, by key, source and response
+/// type.
+final _fetching =
+    Expando<Map<(String, FileSource, ResponseType), Future<LoadResult>>>();
 
-  /// The body is a JSON array of the file's bytes, as integers from 0 to 255.
-  /// Numbers such as `1.0` count as integers.
-  bodyText,
-}
-
-/// Downloads files, caches them in a drift database, and decrypts them.
+/// Fetches files from a [FileSource], caches them, and decrypts them.
 ///
-/// Files are downloaded with the `fetcher` passed to the constructor, or else
-/// with an [HttpFileFetcher] on a client that the loader creates. A loader
-/// closes only what it creates: it leaves open an executor that you pass to
-/// it, and the client of a `fetcher`.
+/// Files are fetched from the `source` passed to the constructor, or else
+/// with an [HttpFileSource] on a client that the loader creates. A cached
+/// file is fetched again once it has expired, as [SourceFile.expiresAt] says.
+///
+/// A loader closes only what it creates: it leaves open an executor or a
+/// store that you pass to it, and the client of a `source`.
 class EncryptFileLoader {
-  /// Creates a loader that caches files in the database called [name], which
-  /// is opened by the first method call that needs it.
+  /// Creates a loader that caches files in the drift database called [name],
+  /// which is opened by the first method call that needs it.
   ///
   /// On Android, iOS, macOS, Linux and Windows, the database is the file
   /// `name.sqlite` in the directory that [databaseDirectory] returns, and
@@ -60,19 +61,22 @@ class EncryptFileLoader {
     Future<Directory> Function() databaseDirectory = getTemporaryDirectory,
     Uri? sqlite3Wasm,
     Uri? driftWorker,
-    FileFetcher? fetcher,
-  }) : this._(
-         DatabaseLease.named((
-           name: name,
-           databaseDirectory: databaseDirectory,
-           sqlite3Wasm: sqlite3Wasm ?? Uri.parse('sqlite3.wasm'),
-           driftWorker: driftWorker ?? Uri.parse('drift_worker.js'),
-         )),
-         fetcher,
+    FileSource? source,
+  }) : this._drift(
+         DriftCacheStore(
+           DatabaseLease.named((
+             name: name,
+             databaseDirectory: databaseDirectory,
+             sqlite3Wasm: sqlite3Wasm ?? Uri.parse('sqlite3.wasm'),
+             driftWorker: driftWorker ?? Uri.parse('drift_worker.js'),
+           )),
+         ),
+         source,
        );
 
-  /// Creates a loader that caches files in a database on [executor], such as
-  /// `NativeDatabase.memory()` from `package:drift/native.dart` in tests.
+  /// Creates a loader that caches files in a drift database on [executor],
+  /// such as `NativeDatabase.memory()` from `package:drift/native.dart` in
+  /// tests.
   ///
   /// Loaders created with the same [executor] object share its database.
   /// Close [executor] after the loaders that use it are closed. Don't use
@@ -85,11 +89,23 @@ class EncryptFileLoader {
   /// that, so if other connections may lock the file while [executor] opens,
   /// set the timeout when you create [executor], for example with
   /// `PRAGMA busy_timeout` in its `setup`.
-  EncryptFileLoader.withExecutor(QueryExecutor executor, {FileFetcher? fetcher})
-    : this._(DatabaseLease.executor(executor), fetcher);
+  EncryptFileLoader.withExecutor(QueryExecutor executor, {FileSource? source})
+    : this._drift(DriftCacheStore(DatabaseLease.executor(executor)), source);
 
-  EncryptFileLoader._(DatabaseLease lease, FileFetcher? fetcher)
-    : _resources = _Resources(lease, fetcher) {
+  /// Creates a loader that caches files in [store], which it doesn't close.
+  ///
+  /// Loaders created with the same [store] object share downloads.
+  EncryptFileLoader.withStore(CacheStore store, {FileSource? source})
+    : this._(store, null, source);
+
+  EncryptFileLoader._drift(DriftCacheStore store, FileSource? source)
+    : this._(store, store.close, source);
+
+  EncryptFileLoader._(
+    CacheStore store,
+    Future<void> Function()? closeStore,
+    FileSource? source,
+  ) : _resources = _Resources(store, closeStore, source) {
     _finalizer.attach(this, _resources, detach: _resources);
   }
 
@@ -99,24 +115,21 @@ class EncryptFileLoader {
 
   final _Resources _resources;
 
-  /// Downloads and caches the file at [url] like [load], and decrypts the
+  CacheStore get _store => _resources.store;
+
+  /// Fetches and caches the file of [key] like [load], and decrypts the
   /// cached file with [type].
   Future<LoaderResult> loadAndDecrypt({
-    required String url,
+    required String key,
     required CryptoType type,
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
-  }) => _resources.lease.run((shared) async {
-    final result = await _load(
-      shared,
-      url: url,
-      responseType: responseType,
-      group: group,
-    );
-    switch (result) {
-      case LoadResult.cached:
-      case LoadResult.load:
-        final cache = await (await shared.database).getFile(url);
+  }) => _resources.run(() async {
+    switch (await _load(key: key, responseType: responseType, group: group)) {
+      case LoadCached() || LoadDownloaded():
+        // The file may have expired since it was loaded, as one that the
+        // source makes expire at once has: it is still the file just loaded.
+        final cache = await _store.get(key);
         if (cache == null) {
           return const LoaderEmpty();
         }
@@ -136,116 +149,112 @@ class EncryptFileLoader {
           data: decrypted.data,
           filename: decrypted.filename,
         );
-      case LoadResult.failed:
-        return const LoaderFailed();
-      case LoadResult.connectionError:
-        return const LoaderConnectionError();
-      case LoadResult.urlError:
-        return const LoaderUrlError();
-      case LoadResult.formatError:
-        return const LoaderFormatError();
+      case LoadFailed(:final error, :final stackTrace):
+        return LoaderFetchError(error: error, stackTrace: stackTrace);
     }
   });
 
-  /// Downloads the file at [url] and caches it, unless it is cached already.
+  /// Fetches the file of [key] and caches it, unless it is cached already and
+  /// hasn't expired.
   ///
-  /// The file name is taken from the `Content-Disposition` header of the
-  /// response, or else from the last segment of the URL's path.
+  /// [responseType] tells how the fetched bytes hold the file. A
+  /// [FormatException] from reading them is a [LoadFailed].
   ///
-  /// Calls for the same [url] that run at the same time, on loaders that
-  /// share a database and download with the same fetcher, share one download
-  /// and its result. The file is stored with the [responseType] and [group]
-  /// of the call that started the download.
+  /// Calls for the same [key] that run at the same time, on loaders that
+  /// share a cache and fetch with equal sources, with the same
+  /// [responseType], share one fetch and its result. The file is stored with
+  /// the [group] of the call that started the fetch.
   Future<LoadResult> load({
-    required String url,
+    required String key,
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
-  }) => _resources.lease.run(
-    (shared) =>
-        _load(shared, url: url, responseType: responseType, group: group),
+  }) => _resources.run(
+    () => _load(key: key, responseType: responseType, group: group),
   );
 
-  Future<LoadResult> _load(
-    SharedDatabase shared, {
-    required String url,
+  Future<LoadResult> _load({
+    required String key,
     required ResponseType responseType,
     required String group,
   }) async {
-    final database = await shared.database;
-    if (await database.getFile(url) != null) {
-      return LoadResult.cached;
+    final cached = await _store.get(key);
+    if (cached != null && !_hasExpired(cached)) {
+      return const LoadCached();
     }
 
-    final fetcher = _resources.fetcher;
-    return shared.join(
-      (url, fetcher),
-      () => _download(
-        database,
-        fetcher,
-        url: url,
-        responseType: responseType,
-        group: group,
-      ),
+    final store = _store;
+    final source = _resources.source;
+    final fetching = _fetching[await _scope()] ??= {};
+    final fetchKey = (key, source, responseType);
+    final running = fetching[fetchKey];
+    if (running != null) {
+      return running;
+    }
+
+    final started = _fetch(
+      store,
+      source,
+      key: key,
+      responseType: responseType,
+      group: group,
     );
+    fetching[fetchKey] = started;
+    started.whenComplete(() {
+      if (identical(fetching[fetchKey], started)) {
+        fetching.remove(fetchKey);
+      }
+    }).ignore();
+    return started;
   }
 
-  static Future<LoadResult> _download(
-    Database database,
-    FileFetcher fetcher, {
-    required String url,
+  /// The object by which loaders that share a cache are known: the database
+  /// of a drift store, which loaders share, or else the store.
+  Future<Object> _scope() async => switch (_store) {
+    final DriftCacheStore store => await store.scope,
+    final store => store,
+  };
+
+  static Future<LoadResult> _fetch(
+    CacheStore store,
+    FileSource source, {
+    required String key,
     required ResponseType responseType,
     required String group,
   }) async {
-    final Uri uri;
-    final FetchResponse response;
-    try {
-      uri = Uri.parse(url);
-      response = await fetcher.get(uri);
-    } on FetchConnectionException {
-      return LoadResult.connectionError;
-    } on FormatException {
-      return LoadResult.formatError;
-    } on Exception {
-      return LoadResult.urlError;
-    }
-    if (response.statusCode != 200) {
-      return LoadResult.failed;
-    }
-
+    final SourceFile file;
     final Uint8List bytes;
     try {
-      bytes = switch (responseType) {
-        ResponseType.bodyBytes => response.bodyBytes,
-        ResponseType.bodyText => _bytesFromJson(response.bodyBytes),
-      };
-    } on FormatException {
-      return LoadResult.formatError;
+      file = await source.fetch(key);
+      bytes = fileFromBody(responseType, file.bytes);
+    } on Exception catch (error, stackTrace) {
+      return LoadFailed(error: error, stackTrace: stackTrace);
     }
 
-    await database.insertCache(
-      CachesCompanion.insert(
-        url: url,
-        group: group,
+    await store.put(
+      key,
+      CachedFile(
         bytes: bytes,
-        filename: Value(_filename(response, uri)),
-        updated: DateTime.now(),
+        filename: file.filename,
+        group: group,
+        updated: now(),
+        expiresAt: file.expiresAt,
       ),
     );
-    return LoadResult.load;
+    return const LoadDownloaded();
   }
 
-  /// Decrypts the cached file at [url] with [type], or returns `null` if the
-  /// file isn't cached.
+  /// Decrypts the cached file of [key] with [type], or returns `null` if the
+  /// file isn't cached or has expired.
   ///
   /// Throws the error that decrypting throws, such as an `OperationError` of
   /// package:webcrypto for a wrong key. [loadAndDecrypt] returns it as a
   /// [LoaderDecryptError] instead.
   Future<DecryptResult?> getData({
-    required String url,
+    required String key,
     required CryptoType type,
-  }) => _resources.lease.run((shared) async {
-    final cache = await (await shared.database).getFile(url);
-    if (cache == null) {
+  }) => _resources.run(() async {
+    final cache = await _store.get(key);
+    if (cache == null || _hasExpired(cache)) {
       return null;
     }
 
@@ -253,30 +262,29 @@ class EncryptFileLoader {
   });
 
   /// Deletes all cached files, and returns how many were deleted.
-  Future<int> deleteAll() => _resources.lease.run(
-    (shared) async => (await shared.database).deleteAll(),
-  );
+  Future<int> deleteAll() => _resources.run(_store.deleteAll);
 
   /// Deletes the files of [group], and returns how many were deleted.
-  Future<int> deleteGroup(String group) => _resources.lease.run(
-    (shared) async => (await shared.database).deleteGroup(group),
-  );
+  Future<int> deleteGroup(String group) =>
+      _resources.run(() => _store.deleteGroup(group));
 
   /// Deletes the files cached at or before [base], and returns how many were
   /// deleted.
-  Future<int> deleteOldFiles(DateTime base) => _resources.lease.run(
-    (shared) async => (await shared.database).deleteOldFiles(base),
-  );
+  Future<int> deleteOldFiles(DateTime base) =>
+      _resources.run(() => _store.deleteOldFiles(base));
 
-  /// Rebuilds the database file,
-  /// repacking it into a minimal amount of disk space.
-  Future<void> vacuum() => _resources.lease.run(
-    (shared) async => (await shared.database).customStatement('vacuum;'),
-  );
+  /// Deletes the files that have expired, and returns how many were deleted.
+  Future<int> deleteExpired() =>
+      _resources.run(() => _store.deleteExpired(now()));
+
+  /// Reduces the space that the cache takes: rebuilds the file of a drift
+  /// database, repacking it into a minimal amount of disk space, or calls
+  /// [CacheStore.compact].
+  Future<void> vacuum() => _resources.run(_store.compact);
 
   /// Closes this loader once its running method calls are done, together with
-  /// the database, if no other loader shares it, and the client that the
-  /// loader created.
+  /// the drift database, if the loader created it and no other loader shares
+  /// it, and the client that the loader created.
   ///
   /// After this, the other methods of this loader throw a [StateError], and
   /// [close] returns the future of the first call.
@@ -289,59 +297,58 @@ class EncryptFileLoader {
   }
 }
 
-/// What a loader closes. The finalizer holds it, so it must not refer to the
-/// loader.
+bool _hasExpired(CachedFile file) {
+  final expiresAt = file.expiresAt;
+  return expiresAt != null && !expiresAt.isAfter(now());
+}
+
+/// What a loader uses and closes. The finalizer holds it, so it must not refer
+/// to the loader.
 final class _Resources {
-  _Resources(this.lease, this._fetcher);
+  _Resources(this.store, this._closeStore, this._source);
 
-  final DatabaseLease lease;
-  final FileFetcher? _fetcher;
-  HttpFileFetcher? _ownFetcher;
+  final CacheStore store;
+  final Future<void> Function()? _closeStore;
+  final FileSource? _source;
+  HttpFileSource? _ownSource;
   Future<void>? _closed;
+  int _running = 0;
+  Completer<void>? _idle;
 
-  FileFetcher get fetcher =>
-      _fetcher ?? (_ownFetcher ??= HttpFileFetcher(http.Client()));
+  FileSource get source =>
+      _source ?? (_ownSource ??= HttpFileSource(http.Client()));
+
+  Future<T> run<T>(Future<T> Function() action) async {
+    if (_closed != null) {
+      throw StateError(
+        'This EncryptFileLoader has been closed. '
+        'Create a new EncryptFileLoader to keep using the cache.',
+      );
+    }
+    _running++;
+    try {
+      return await action();
+    } finally {
+      _running--;
+      if (_running == 0) {
+        _idle?.complete();
+        _idle = null;
+      }
+    }
+  }
 
   Future<void> close() => _closed ??= _close();
 
   Future<void> _close() async {
+    if (_running > 0) {
+      await (_idle ??= Completer<void>()).future;
+    }
     try {
-      await lease.release();
+      await _closeStore?.call();
     } finally {
-      _ownFetcher?.client.close();
+      _ownSource?.client.close();
     }
   }
-}
-
-Uint8List _bytesFromJson(Uint8List body) {
-  final Object? json = jsonDecode(utf8.decode(body));
-  if (json is! List<Object?>) {
-    throw const FormatException('Expected a JSON array of bytes');
-  }
-
-  final bytes = Uint8List(json.length);
-  for (var i = 0; i < json.length; i++) {
-    final value = json[i];
-    // Compiled to JavaScript, jsonDecode returns 1.0 as the int 1, so numbers
-    // like 1.0 are bytes on every platform.
-    if (value is! num || value < 0 || value > 255 || value % 1 != 0) {
-      throw FormatException('Expected a byte at index $i, but got $value');
-    }
-    bytes[i] = value.toInt();
-  }
-  return bytes;
-}
-
-String? _filename(FetchResponse response, Uri uri) {
-  final disposition = response.contentDisposition;
-  if (disposition != null) {
-    final filename = filenameFromContentDisposition(disposition);
-    if (filename != null) {
-      return filename;
-    }
-  }
-  // A decoded path segment can contain `/` or `\`.
-  return lastPathComponent(uri.pathSegments.lastOrNull);
 }
 
 extension on CryptoType {
@@ -369,7 +376,7 @@ extension on CryptoType {
         tagLength: final tagLength,
       ) =>
         await key.decryptBytes(
-          bytes + (authTag ?? []),
+          _concat(bytes, authTag),
           iv,
           additionalData: additionalData,
           tagLength: tagLength,
@@ -382,4 +389,15 @@ extension on CryptoType {
 
     return (data: data, filename: filename);
   }
+}
+
+/// [bytes] followed by [tail], as a [Uint8List]: `+` on a [Uint8List] and a
+/// list that isn't typed data makes a growable list of ints.
+Uint8List _concat(Uint8List bytes, List<int>? tail) {
+  if (tail == null || tail.isEmpty) {
+    return bytes;
+  }
+  return Uint8List(bytes.length + tail.length)
+    ..setAll(0, bytes)
+    ..setAll(bytes.length, tail);
 }

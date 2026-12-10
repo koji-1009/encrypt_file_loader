@@ -1,6 +1,6 @@
-/// @docImport 'package:encrypt_file_loader/src/fetcher.dart';
-/// @docImport 'package:encrypt_file_loader/src/http_file_fetcher.dart';
+/// @docImport 'package:encrypt_file_loader/src/http_file_source.dart';
 /// @docImport 'package:encrypt_file_loader/src/loader.dart';
+/// @docImport 'package:encrypt_file_loader/src/source.dart';
 library;
 
 import 'package:flutter/foundation.dart';
@@ -23,35 +23,19 @@ class LoaderEmpty implements LoaderResult {
   const LoaderEmpty();
 }
 
-/// The server responded with a status other than 200.
-@immutable
-class LoaderFailed implements LoaderResult {
-  const LoaderFailed();
-}
-
-/// No response was received, for example because the server could not be
-/// reached: the fetcher threw a [FetchConnectionException].
+/// The file wasn't cached, and the source couldn't fetch it: it threw
+/// [error].
 ///
-/// [HttpFileFetcher] throws it for every `ClientException`, `IOException` and
-/// `TimeoutException` of its client, which on the web include a blocked
-/// cross-origin request.
+/// [HttpFileSource] throws a [FetchConnectionException], an
+/// [HttpStatusException] or a [FormatException].
 @immutable
-class LoaderConnectionError implements LoaderResult {
-  const LoaderConnectionError();
-}
+class LoaderFetchError implements LoaderResult {
+  const LoaderFetchError({required this.error, required this.stackTrace});
 
-/// The fetcher threw an [Exception] that is neither a
-/// [FetchConnectionException] nor a [FormatException].
-@immutable
-class LoaderUrlError implements LoaderResult {
-  const LoaderUrlError();
-}
+  /// The exception that [FileSource.fetch] threw.
+  final Exception error;
 
-/// A `FormatException`, for example because a response read with
-/// [ResponseType.bodyText] isn't a JSON array of integers from 0 to 255.
-@immutable
-class LoaderFormatError implements LoaderResult {
-  const LoaderFormatError();
+  final StackTrace stackTrace;
 }
 
 /// The file was loaded, but it couldn't be decrypted, for example because the
@@ -68,22 +52,27 @@ class LoaderDecryptError implements LoaderResult {
 }
 
 /// The result of [EncryptFileLoader.load].
-enum LoadResult {
-  /// The file was cached already.
-  cached,
+sealed class LoadResult {}
 
-  /// The file was downloaded and cached.
-  load,
+/// The file was cached already, and hasn't expired.
+@immutable
+class LoadCached implements LoadResult {
+  const LoadCached();
+}
 
-  /// See [LoaderFailed].
-  failed,
+/// The file was fetched and cached.
+@immutable
+class LoadDownloaded implements LoadResult {
+  const LoadDownloaded();
+}
 
-  /// See [LoaderConnectionError].
-  connectionError,
+/// See [LoaderFetchError].
+@immutable
+class LoadFailed implements LoadResult {
+  const LoadFailed({required this.error, required this.stackTrace});
 
-  /// See [LoaderUrlError].
-  urlError,
+  /// The exception that [FileSource.fetch] threw.
+  final Exception error;
 
-  /// See [LoaderFormatError].
-  formatError,
+  final StackTrace stackTrace;
 }
