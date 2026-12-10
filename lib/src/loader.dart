@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Directory;
 
 import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:encrypt_file_loader/src/body.dart';
 import 'package:encrypt_file_loader/src/cache_store.dart';
 import 'package:encrypt_file_loader/src/clock.dart';
 import 'package:encrypt_file_loader/src/crypto_type.dart';
