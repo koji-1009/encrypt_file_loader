@@ -39,6 +39,7 @@ class EncryptFileLoader {
   /// On Android, iOS, macOS, Linux and Windows, the database is the file
   /// `name.sqlite` in the directory that [databaseDirectory] returns, and
   /// loaders whose arguments give the same file share one connection to it.
+  /// The directory must exist, or the methods throw a `FileSystemException`.
   /// The operating system may clear the default directory,
   /// [getTemporaryDirectory], to free up space. The connection waits up to 5
   /// seconds for the locks of other connections to the file, such as those of

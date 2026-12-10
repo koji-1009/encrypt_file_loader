@@ -76,7 +76,7 @@ Only files that were downloaded are cached, so the next call for a URL whose dow
 | Argument            | Platforms                           | Default                 | Description                                                                                                                              |
 | ------------------- | ----------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`              | All                                 | `'encrypt_file_loader'` | The name of the database, made of letters, digits and underscores. On Android, iOS, macOS, Linux and Windows, the file is `name.sqlite`. |
-| `databaseDirectory` | Android, iOS, macOS, Linux, Windows | `getTemporaryDirectory` | The directory of the database file.                                                                                                      |
+| `databaseDirectory` | Android, iOS, macOS, Linux, Windows | `getTemporaryDirectory` | The directory of the database file, which must exist.                                                                                    |
 | `sqlite3Wasm`       | Web                                 | `sqlite3.wasm`          | The URL of the SQLite WebAssembly module, relative to the app's base URL.                                                                |
 | `driftWorker`       | Web                                 | `drift_worker.js`       | The URL of the drift worker, relative to the app's base URL.                                                                             |
 
