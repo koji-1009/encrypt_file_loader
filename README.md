@@ -249,21 +249,11 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 
 ## Migrating from 5.x
 
-* The package requires Dart 3.13 and Flutter 3.47, instead of Dart 3.4 and Flutter 3.22.
-* The package uses and exports webcrypto 0.6 instead of 0.5. Among its changes, `KeyPair` is now a record, `({T privateKey, S publicKey})`: see the [webcrypto changelog](https://pub.dev/packages/webcrypto/changelog).
-* Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
-* The methods of a closed loader throw a `StateError`.
-* The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`. The default source reads it as a URL.
-* `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing.
-* `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` are now one `LoaderFetchError`, which holds the exception that the source threw: an `HttpStatusException`, a `FetchConnectionException` or a `FormatException` from an `HttpFileSource`. Switches over `LoaderResult` that list every class must change.
-* `LoadResult` is now a sealed class instead of an enum: `LoadResult.cached` is `LoadCached`, `LoadResult.load` is `LoadDownloaded`, and the failures are `LoadFailed`, which holds the exception.
-* `TypePlain`, `TypeAesCbc`, `TypeAesCtr`, `TypeAesGcm` and `TypeRsaOaep` are now `final`: other classes can't extend or implement them.
-* Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderFetchError` with a `FetchConnectionException` now.
-* Files can expire: a source gives each file an expiry, after which it is fetched again. The default source, as in 5.x, gives none, so its files are kept until they are deleted. Pass `HttpFileSource(client, useCacheHeaders: true)` to follow the caching headers of the responses, or wrap a source in a `MaxAgeSource`.
-* The database gets the column `expires_at` when a loader first opens it. Files cached by 5.x never expire.
-* With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `FormatException`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits. Numbers such as `1.0` count as integers.
-* The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, as do the names `.` and `..`, and a file name is only the part after the last `/` or `\`.
-* On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
-* The cache that 4.x stored in IndexedDB on the web is no longer imported, so those files are downloaded again.
-* `sqlite3_flutter_libs` is no longer used: SQLite comes from the build hooks of sqlite3 3.x.
-* On Android, iOS, macOS, Linux and Windows, the database now runs in a background isolate.
+* The package requires Dart 3.13 and Flutter 3.47, and exports webcrypto 0.6, whose `KeyPair` is now a record.
+* Call `close()` when a loader is no longer needed. The methods of a closed loader throw a `StateError`.
+* The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`.
+* `loadAndDecrypt` returns failures instead of throwing them: `LoaderDecryptError` when the file can't be decrypted, and `LoaderFetchError`, which replaces `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError`, when it can't be fetched.
+* `LoadResult` is now a sealed class: `LoadCached`, `LoadDownloaded` and `LoadFailed`.
+* On the web, use `drift_worker.js` instead of `drift_worker.dart.js`, and a `sqlite3.wasm` of sqlite3 3.x: copy both from `example/web`.
+
+See the [changelog](https://pub.dev/packages/encrypt_file_loader/changelog) for the other changes.
