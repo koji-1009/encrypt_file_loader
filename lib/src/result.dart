@@ -23,8 +23,8 @@ class LoaderEmpty implements LoaderResult {
   const LoaderEmpty();
 }
 
-/// The file wasn't cached, and the source couldn't fetch it: it threw
-/// [error].
+/// The file wasn't cached or had expired, and the source couldn't fetch it: it
+/// threw [error].
 ///
 /// [HttpFileSource] throws a [FetchConnectionException], an
 /// [HttpStatusException] or a [FormatException].

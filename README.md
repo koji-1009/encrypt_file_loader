@@ -1,5 +1,7 @@
 # encrypt_file_loader
 
+[![pub package](https://img.shields.io/pub/v/encrypt_file_loader.svg)](https://pub.dev/packages/encrypt_file_loader) [![GitHub license](https://img.shields.io/github/license/koji-1009/encrypt_file_loader)](https://github.com/koji-1009/encrypt_file_loader/blob/main/LICENSE) [![Analyze](https://img.shields.io/github/actions/workflow/status/koji-1009/encrypt_file_loader/analyze.yml?branch=main&label=analyze)](https://github.com/koji-1009/encrypt_file_loader/actions/workflows/analyze.yml) [![codecov](https://codecov.io/gh/koji-1009/encrypt_file_loader/branch/main/graph/badge.svg)](https://codecov.io/gh/koji-1009/encrypt_file_loader)
+
 encrypt_file_loader downloads encrypted files, caches them in a [drift](https://pub.dev/packages/drift) database, and decrypts them with [webcrypto](https://pub.dev/packages/webcrypto). It runs on Android, iOS, macOS, Linux, Windows and the web.
 
 ## Usage
@@ -36,6 +38,8 @@ The first call for a key fetches the file from the loader's [source](#using-your
 | `TypeAesGcm(key:, iv:, authTag:, additionalData:, tagLength:)` | `AesGcmSecretKey.decryptBytes`, after `authTag`, if given, is appended to the file |
 | `TypeRsaOaep(key:, label:)`                                    | `RsaOaepPrivateKey.decryptBytes`                                                   |
 
+## Files sent as JSON
+
 By default, the bytes that the source fetches, such as the response body, are the file. If they are a JSON array of the file's bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText` to the call, which reads them before caching the file. One loader can read each file as its call says:
 
 ```dart
@@ -50,12 +54,12 @@ final result = await loader.loadAndDecrypt(
 
 `loadAndDecrypt` returns one of these results:
 
-| Result               | Meaning                                                                                                                                                                          |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LoaderSuccess`      | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                             |
-| `LoaderDecryptError` | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                        |
-| `LoaderFetchError`   | The file wasn't cached, and the source couldn't fetch it, or the fetched bytes weren't what `responseType` says, a `FormatException`. It holds the `error` and its `stackTrace`. |
-| `LoaderEmpty`        | The file was loaded, but it was deleted from the cache before it was read.                                                                                                       |
+| Result               | Meaning                                                                                                                                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LoaderSuccess`      | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                                            |
+| `LoaderDecryptError` | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                                       |
+| `LoaderFetchError`   | The file wasn't cached or had expired, and the source couldn't fetch it, or the fetched bytes weren't what `responseType` says, a `FormatException`. It holds the `error` and its `stackTrace`. |
+| `LoaderEmpty`        | The file was loaded, but it was deleted from the cache before it was read.                                                                                                                      |
 
 The `error` of a `LoaderFetchError` from the default source, an `HttpFileSource`, is one of these exceptions:
 
@@ -245,12 +249,15 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 
 ## Migrating from 5.x
 
+* The package requires Dart 3.13 and Flutter 3.47, instead of Dart 3.4 and Flutter 3.22.
+* The package uses and exports webcrypto 0.6 instead of 0.5. Among its changes, `KeyPair` is now a record, `({T privateKey, S publicKey})`: see the [webcrypto changelog](https://pub.dev/packages/webcrypto/changelog).
 * Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
 * The methods of a closed loader throw a `StateError`.
 * The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`. The default source reads it as a URL.
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing.
 * `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` are now one `LoaderFetchError`, which holds the exception that the source threw: an `HttpStatusException`, a `FetchConnectionException` or a `FormatException` from an `HttpFileSource`. Switches over `LoaderResult` that list every class must change.
 * `LoadResult` is now a sealed class instead of an enum: `LoadResult.cached` is `LoadCached`, `LoadResult.load` is `LoadDownloaded`, and the failures are `LoadFailed`, which holds the exception.
+* `TypePlain`, `TypeAesCbc`, `TypeAesCtr`, `TypeAesGcm` and `TypeRsaOaep` are now `final`: other classes can't extend or implement them.
 * Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderFetchError` with a `FetchConnectionException` now.
 * Files can expire: a source gives each file an expiry, after which it is fetched again. The default source, as in 5.x, gives none, so its files are kept until they are deleted. Pass `HttpFileSource(client, useCacheHeaders: true)` to follow the caching headers of the responses, or wrap a source in a `MaxAgeSource`.
 * The database gets the column `expires_at` when a loader first opens it. Files cached by 5.x never expire.

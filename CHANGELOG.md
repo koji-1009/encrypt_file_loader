@@ -1,3 +1,38 @@
+## [6.0.0] - 2026-12-10
+
+See [Migrating from 5.x](https://github.com/koji-1009/encrypt_file_loader#migrating-from-5x) in the README.
+
+### Breaking changes
+
+* Require Dart 3.13 and Flutter 3.47.
+* Use and export webcrypto 0.6.
+* Rename the `url` argument of `loadAndDecrypt`, `load` and `getData` to `key`.
+* Add `close()`. The methods of a closed loader throw a `StateError`.
+* Return `LoaderDecryptError` from `loadAndDecrypt` when the file can't be decrypted, instead of throwing.
+* Replace `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` with `LoaderFetchError`, which holds the exception that the source threw.
+* Make `LoadResult` a sealed class: `LoadCached`, `LoadDownloaded` and `LoadFailed`.
+* Make the `CryptoType` subclasses `final`.
+* With `ResponseType.bodyText`, return a `FormatException` for a response that isn't a JSON array of integers from 0 to 255.
+* On the web, use `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` of sqlite3 3.x. Stop importing the cache that 4.x stored in IndexedDB.
+* Stop using `sqlite3_flutter_libs`.
+
+### Features
+
+* Fetch files from a `FileSource`: `HttpFileSource` by default, or your own.
+* Let files expire: `HttpFileSource(useCacheHeaders: true)` follows the caching headers, and `MaxAgeSource` gives every file the same lifetime. Add `deleteExpired`.
+* Cache files in a drift database on your own executor with `EncryptFileLoader.withExecutor`, or in your own `CacheStore` with `EncryptFileLoader.withStore`.
+* Configure the database with `name`, `databaseDirectory`, `sqlite3Wasm` and `driftWorker`.
+* Share one database connection between loaders, and one fetch between concurrent loads of the same key.
+* Wait up to 5 seconds for the locks of other connections to the database file.
+* Export `CryptoType`.
+
+### Fixes
+
+* Read the file name from the `Content-Disposition` header, and keep only the last component of a file name.
+* Return `FetchConnectionException` for a `ClientException`, an `IOException` or a `TimeoutException` of the client, including on the web.
+* Read numbers such as `1.0` in a `bodyText` response as bytes on every platform.
+* Run the database in a background isolate on Android, iOS, macOS, Linux and Windows.
+
 ## [5.0.0] - 2024-12-08
 
 * Renew wasm support
