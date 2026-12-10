@@ -46,11 +46,14 @@ String? _decodeExtendedValue(String value) {
 }
 
 /// The part of [path] after its last `/` or `\`, without surrounding white
-/// space, or `null` if that is empty.
+/// space, or `null` if that is empty, `.` or `..`.
 String? lastPathComponent(String? path) {
   if (path == null) {
     return null;
   }
   final component = path.substring(path.lastIndexOf(_pathSeparator) + 1).trim();
-  return component.isEmpty ? null : component;
+  return switch (component) {
+    '' || '.' || '..' => null,
+    _ => component,
+  };
 }

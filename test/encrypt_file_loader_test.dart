@@ -90,51 +90,67 @@ void main() {
     }
   });
 
-  test('a file name from the URL is the last component of its decoded '
-      'path', () async {
+  test('a file name from the URL is the last component of its decoded path, '
+      'unless that is . or ..', () async {
     final mocked = EncryptFileLoader.withExecutor(
       executor,
-      client: MockClient((request) async => http.Response('', 200)),
+      fetcher: _FakeFetcher((url) async => _ok('')),
     );
     addTearDown(mocked.close);
 
-    for (final url in [
-      'https://example.com/dir%2F..%2Fname.json',
-      'https://example.com/dir%5Cname.json',
-    ]) {
+    final filenames = {
+      'https://example.com/dir%2F..%2Fname.json': 'name.json',
+      'https://example.com/dir%5Cname.json': 'name.json',
+      'https://example.com/..%2F..': null,
+      'https://example.com/dir%5C.': null,
+    };
+    for (final MapEntry(key: url, value: filename) in filenames.entries) {
       expect(await mocked.load(url: url), LoadResult.load, reason: url);
       final result = await mocked.getData(url: url, type: const TypePlain());
-      expect(result?.filename, 'name.json', reason: url);
+      expect(result?.filename, filename, reason: url);
     }
   });
 
   test('concurrent loads of one URL share one download', () async {
-    final release = Completer<void>();
-    server.hold = release.future;
-    final url = server.url('plain.json');
+    final requested = <Uri>[];
+    final firstRequest = Completer<void>();
+    final response = Completer<FetchResponse>();
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      fetcher: _FakeFetcher((url) {
+        requested.add(url);
+        if (!firstRequest.isCompleted) {
+          firstRequest.complete();
+        }
+        return response.future;
+      }),
+    );
+    addTearDown(mocked.close);
+    const url = 'https://example.com/data';
 
     final loads = Future.wait([
-      loader.load(url: url),
-      loader.loadAndDecrypt(url: url, type: const TypePlain()),
+      mocked.load(url: url),
+      mocked.loadAndDecrypt(url: url, type: const TypePlain()),
     ]);
-    await server.waitForRequests(1);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    release.complete();
+    await firstRequest.future;
+    // Lets the second load check the cache and join the download.
+    await pumpEventQueue();
+    response.complete(_ok('data'));
 
     final [load, decrypted] = await loads;
     expect(load, LoadResult.load);
     expect(
       decrypted,
       isA<LoaderSuccess>().having(
-        (result) => result.data,
+        (result) => utf8.decode(result.data),
+        'text',
         'data',
-        File('fixture/plain.json').readAsBytesSync(),
       ),
     );
-    expect(server.requests, ['/plain.json']);
+    expect(requested, [Uri.parse(url)]);
   });
 
-  test('loaders with different clients download separately', () async {
+  test('loaders with different fetchers download separately', () async {
     final release = Completer<void>();
     server.hold = release.future;
     final url = server.url('plain.json');
@@ -142,11 +158,14 @@ void main() {
     addTearDown(firstClient.close);
     final secondClient = http.Client();
     addTearDown(secondClient.close);
-    final first = EncryptFileLoader.withExecutor(executor, client: firstClient);
+    final first = EncryptFileLoader.withExecutor(
+      executor,
+      fetcher: HttpFileFetcher(firstClient),
+    );
     addTearDown(first.close);
     final second = EncryptFileLoader.withExecutor(
       executor,
-      client: secondClient,
+      fetcher: HttpFileFetcher(secondClient),
     );
     addTearDown(second.close);
 
@@ -165,28 +184,44 @@ void main() {
     expect(server.requests, ['/missing.json', '/missing.json']);
   });
 
-  test('a response that is not HTTP is a LoaderUrlError', () async {
-    final socketServer = await ServerSocket.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-    );
-    addTearDown(socketServer.close);
-    socketServer.listen((socket) async {
-      socket.write('not an http response\r\n\r\n');
-      await socket.flush();
-      await socket.close();
-    });
+  test('exceptions of the fetcher are results, and errors are '
+      'rethrown', () async {
+    final results = <Exception, Matcher>{
+      const FetchConnectionException(): isA<LoaderConnectionError>(),
+      const FormatException('format'): isA<LoaderFormatError>(),
+      _TestException(): isA<LoaderUrlError>(),
+    };
+    for (final MapEntry(key: exception, value: result) in results.entries) {
+      final failing = EncryptFileLoader.withExecutor(
+        executor,
+        fetcher: _FakeFetcher((url) async => throw exception),
+      );
 
-    expect(
-      await loader.loadAndDecrypt(
-        url: 'http://127.0.0.1:${socketServer.port}/plain.json',
-        type: const TypePlain(),
-      ),
-      isA<LoaderUrlError>(),
+      expect(
+        await failing.loadAndDecrypt(
+          url: 'https://example.com/data',
+          type: const TypePlain(),
+        ),
+        result,
+        reason: '$exception',
+      );
+      await failing.close();
+    }
+
+    final error = StateError('from the fetcher');
+    final failing = EncryptFileLoader.withExecutor(
+      executor,
+      fetcher: _FakeFetcher((url) async => throw error),
+    );
+    addTearDown(failing.close);
+    await expectLater(
+      failing.load(url: 'https://example.com/data'),
+      throwsA(same(error)),
     );
   });
 
-  test('downloads use the injected client, which stays open', () async {
+  test('downloads use the given fetcher, and the client of an HttpFileFetcher '
+      'stays open', () async {
     final requested = <Uri>[];
     final client = _RecordingClient((request) async {
       requested.add(request.url);
@@ -196,7 +231,10 @@ void main() {
         headers: {'content-disposition': 'attachment; filename="mock.json"'},
       );
     });
-    final mocked = EncryptFileLoader.withExecutor(executor, client: client);
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      fetcher: HttpFileFetcher(client),
+    );
     addTearDown(mocked.close);
 
     final result = await mocked.loadAndDecrypt(
@@ -220,34 +258,34 @@ void main() {
     expect(client.closed, isFalse);
   });
 
-  test('without a client, a loader reuses its own client, and close closes '
-      'it', () async {
-    await loader.load(url: server.url('plain.json'));
-    await loader.load(url: server.url('plain.json?second'));
-
-    expect(server.clientPorts, hasLength(2));
-    expect(server.clientPorts.toSet(), hasLength(1));
-
-    await loader.close();
-    await server.waitForNoConnections();
-  });
-
-  test('a ClientException from the client is a LoaderUrlError', () async {
-    final mocked = EncryptFileLoader.withExecutor(
-      executor,
-      client: MockClient(
-        (request) async => throw http.ClientException('failed', request.url),
-      ),
+  test('without a fetcher, a loader uses one client of its own, and close '
+      'closes it', () async {
+    final clients = <_RecordingClient>[];
+    final requested = <Uri>[];
+    await http.runWithClient(
+      () async {
+        final own = EncryptFileLoader.withExecutor(executor);
+        await own.load(url: 'https://example.com/first');
+        await own.load(url: 'https://example.com/second');
+        expect(clients, hasLength(1));
+        expect(clients.single.closed, isFalse);
+        await own.close();
+      },
+      () {
+        final client = _RecordingClient((request) async {
+          requested.add(request.url);
+          return http.Response('', 200);
+        });
+        clients.add(client);
+        return client;
+      },
     );
-    addTearDown(mocked.close);
 
-    expect(
-      await mocked.loadAndDecrypt(
-        url: 'https://example.com/data',
-        type: const TypePlain(),
-      ),
-      isA<LoaderUrlError>(),
-    );
+    expect(requested, [
+      Uri.parse('https://example.com/first'),
+      Uri.parse('https://example.com/second'),
+    ]);
+    expect(clients.single.closed, isTrue);
   });
 
   test('loadAndDecrypt maps responses to results', () async {
@@ -303,21 +341,27 @@ void main() {
 
   test('a bodyText response that is not an array of bytes is a '
       'LoaderFormatError', () async {
-    final bodies = [
-      'not json',
-      '{"bytes": [1, 2]}',
-      '["1"]',
-      '[1.5]',
-      '[256]',
-      '[-1]',
-      '[1, null]',
-    ];
-    for (final body in bodies) {
+    final bodies = {
+      for (final text in [
+        'not json',
+        '{"bytes": [1, 2]}',
+        '["1"]',
+        '[1.5]',
+        '[256]',
+        '[-1]',
+        '[1, null]',
+      ])
+        text: utf8.encode(text),
+      'not UTF-8': Uint8List.fromList([0x5B, 0xFF, 0x5D]),
+    };
+    for (final MapEntry(key: name, value: body) in bodies.entries) {
       final mocked = EncryptFileLoader.withExecutor(
         executor,
-        client: MockClient((request) async => http.Response(body, 200)),
+        fetcher: _FakeFetcher(
+          (url) async => FetchResponse(statusCode: 200, bodyBytes: body),
+        ),
       );
-      final url = 'https://example.com/${Uri.encodeComponent(body)}';
+      final url = 'https://example.com/${Uri.encodeComponent(name)}';
 
       expect(
         await mocked.loadAndDecrypt(
@@ -326,34 +370,39 @@ void main() {
           responseType: ResponseType.bodyText,
         ),
         isA<LoaderFormatError>(),
-        reason: body,
+        reason: name,
       );
       expect(
         await mocked.getData(url: url, type: const TypePlain()),
         isNull,
-        reason: body,
+        reason: name,
       );
       await mocked.close();
     }
   });
 
-  test('a bodyText response with bytes from 0 to 255 is stored', () async {
-    final mocked = EncryptFileLoader.withExecutor(
-      executor,
-      client: MockClient((request) async => http.Response('[0, 1, 255]', 200)),
-    );
-    addTearDown(mocked.close);
+  test('a bodyText response with bytes from 0 to 255, written like 1 or 1.0, '
+      'is stored', () async {
+    const bytes = [0, 1, 255];
+    for (final body in ['[0, 1, 255]', '[0.0, 1e0, 2.55e2]']) {
+      final mocked = EncryptFileLoader.withExecutor(
+        executor,
+        fetcher: _FakeFetcher((url) async => _ok(body)),
+      );
 
-    final result = await mocked.loadAndDecrypt(
-      url: 'https://example.com/bytes',
-      type: const TypePlain(),
-      responseType: ResponseType.bodyText,
-    );
+      final result = await mocked.loadAndDecrypt(
+        url: 'https://example.com/${Uri.encodeComponent(body)}',
+        type: const TypePlain(),
+        responseType: ResponseType.bodyText,
+      );
 
-    expect(
-      result,
-      isA<LoaderSuccess>().having((result) => result.data, 'data', [0, 1, 255]),
-    );
+      expect(
+        result,
+        isA<LoaderSuccess>().having((result) => result.data, 'data', bytes),
+        reason: body,
+      );
+      await mocked.close();
+    }
   });
 
   test('a file that cannot be decrypted is a LoaderDecryptError', () async {
@@ -448,19 +497,26 @@ void main() {
   });
 
   test('close waits for the calls that are running', () async {
-    final release = Completer<void>();
-    server.hold = release.future;
-    final url = server.url('plain.json');
-    final load = loader.load(url: url);
-    await server.waitForRequests(1);
+    final requested = Completer<void>();
+    final response = Completer<FetchResponse>();
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      fetcher: _FakeFetcher((url) {
+        requested.complete();
+        return response.future;
+      }),
+    );
+    const url = 'https://example.com/data';
+    final load = mocked.load(url: url);
+    await requested.future;
 
     var closed = false;
-    final closing = loader.close().then((_) => closed = true);
-    await expectLater(loader.load(url: url), throwsStateError);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final closing = mocked.close().then((_) => closed = true);
+    await expectLater(mocked.load(url: url), throwsStateError);
+    await pumpEventQueue();
     expect(closed, isFalse);
 
-    release.complete();
+    response.complete(_ok('data'));
     expect(await load, LoadResult.load);
     await closing;
     expect(closed, isTrue);
@@ -565,7 +621,6 @@ class _FixtureServer {
 
   final HttpServer _server;
   final List<String> requests = [];
-  final List<int> clientPorts = [];
 
   /// When set, responses wait for this future.
   Future<void>? hold;
@@ -588,19 +643,12 @@ class _FixtureServer {
     }
   }
 
-  Future<void> waitForNoConnections() async {
-    while (_server.connectionsInfo().total > 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-  }
-
   Future<void> close() => _server.close(force: true);
 
   /// Serves `fixture/plain.json` for `/`, and the file at the path otherwise.
   /// A `disposition` query parameter becomes the `Content-Disposition` header.
   Future<void> _handle(HttpRequest request) async {
     requests.add(request.uri.path);
-    clientPorts.add(request.connectionInfo!.remotePort);
     await hold;
     final path = request.uri.path == '/' ? '/plain.json' : request.uri.path;
     final file = File('fixture$path');
@@ -616,6 +664,20 @@ class _FixtureServer {
     await request.response.close();
   }
 }
+
+FetchResponse _ok(String body) =>
+    FetchResponse(statusCode: 200, bodyBytes: utf8.encode(body));
+
+class _FakeFetcher implements FileFetcher {
+  _FakeFetcher(this._get);
+
+  final Future<FetchResponse> Function(Uri url) _get;
+
+  @override
+  Future<FetchResponse> get(Uri url) => _get(url);
+}
+
+class _TestException implements Exception {}
 
 class _RecordingClient extends MockClient {
   _RecordingClient(super.fn);

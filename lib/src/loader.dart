@@ -1,12 +1,13 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' show Directory;
 
 import 'package:drift/drift.dart' show QueryExecutor, Value;
-import 'package:encrypt_file_loader/src/client_exception.dart';
 import 'package:encrypt_file_loader/src/content_disposition.dart';
 import 'package:encrypt_file_loader/src/crypto_type.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
 import 'package:encrypt_file_loader/src/drift/filename.dart';
+import 'package:encrypt_file_loader/src/fetcher.dart';
+import 'package:encrypt_file_loader/src/http_file_fetcher.dart';
 import 'package:encrypt_file_loader/src/result.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -21,14 +22,16 @@ enum ResponseType {
   bodyBytes,
 
   /// The body is a JSON array of the file's bytes, as integers from 0 to 255.
+  /// Numbers such as `1.0` count as integers.
   bodyText,
 }
 
 /// Downloads files, caches them in a drift database, and decrypts them.
 ///
-/// Files are downloaded with the `client` passed to the constructor, or else
-/// with a client that the loader creates. A loader closes only what it
-/// creates: a `client` or an executor that you pass to it stays open.
+/// Files are downloaded with the `fetcher` passed to the constructor, or else
+/// with an [HttpFileFetcher] on a client that the loader creates. A loader
+/// closes only what it creates: it leaves open an executor that you pass to
+/// it, and the client of a `fetcher`.
 class EncryptFileLoader {
   /// Creates a loader that caches files in the database called [name], which
   /// is opened by the first method call that needs it.
@@ -36,6 +39,7 @@ class EncryptFileLoader {
   /// On Android, iOS, macOS, Linux and Windows, the database is the file
   /// `name.sqlite` in the directory that [databaseDirectory] returns, and
   /// loaders whose arguments give the same file share one connection to it.
+  /// The directory must exist, or the methods throw a `FileSystemException`.
   /// The operating system may clear the default directory,
   /// [getTemporaryDirectory], to free up space. The connection waits up to 5
   /// seconds for the locks of other connections to the file, such as those of
@@ -56,7 +60,7 @@ class EncryptFileLoader {
     Future<Directory> Function() databaseDirectory = getTemporaryDirectory,
     Uri? sqlite3Wasm,
     Uri? driftWorker,
-    http.Client? client,
+    FileFetcher? fetcher,
   }) : this._(
          DatabaseLease.named((
            name: name,
@@ -64,7 +68,7 @@ class EncryptFileLoader {
            sqlite3Wasm: sqlite3Wasm ?? Uri.parse('sqlite3.wasm'),
            driftWorker: driftWorker ?? Uri.parse('drift_worker.js'),
          )),
-         client,
+         fetcher,
        );
 
   /// Creates a loader that caches files in a database on [executor], such as
@@ -81,11 +85,11 @@ class EncryptFileLoader {
   /// that, so if other connections may lock the file while [executor] opens,
   /// set the timeout when you create [executor], for example with
   /// `PRAGMA busy_timeout` in its `setup`.
-  EncryptFileLoader.withExecutor(QueryExecutor executor, {http.Client? client})
-    : this._(DatabaseLease.executor(executor), client);
+  EncryptFileLoader.withExecutor(QueryExecutor executor, {FileFetcher? fetcher})
+    : this._(DatabaseLease.executor(executor), fetcher);
 
-  EncryptFileLoader._(DatabaseLease lease, http.Client? client)
-    : _resources = _Resources(lease, client) {
+  EncryptFileLoader._(DatabaseLease lease, FileFetcher? fetcher)
+    : _resources = _Resources(lease, fetcher) {
     _finalizer.attach(this, _resources, detach: _resources);
   }
 
@@ -149,7 +153,7 @@ class EncryptFileLoader {
   /// response, or else from the last segment of the URL's path.
   ///
   /// Calls for the same [url] that run at the same time, on loaders that
-  /// share a database and download with the same client, share one download
+  /// share a database and download with the same fetcher, share one download
   /// and its result. The file is stored with the [responseType] and [group]
   /// of the call that started the download.
   Future<LoadResult> load({
@@ -172,12 +176,12 @@ class EncryptFileLoader {
       return LoadResult.cached;
     }
 
-    final client = _resources.client;
+    final fetcher = _resources.fetcher;
     return shared.join(
-      (url, client),
+      (url, fetcher),
       () => _download(
         database,
-        client,
+        fetcher,
         url: url,
         responseType: responseType,
         group: group,
@@ -187,38 +191,47 @@ class EncryptFileLoader {
 
   static Future<LoadResult> _download(
     Database database,
-    http.Client client, {
+    FileFetcher fetcher, {
     required String url,
     required ResponseType responseType,
     required String group,
   }) async {
+    final Uri uri;
+    final FetchResponse response;
     try {
-      final uri = Uri.parse(url);
-      final response = await client.get(uri);
-      if (response.statusCode != 200) {
-        return LoadResult.failed;
-      }
-
-      await database.insertCache(
-        CachesCompanion.insert(
-          url: url,
-          group: group,
-          bytes: switch (responseType) {
-            ResponseType.bodyBytes => response.bodyBytes,
-            ResponseType.bodyText => _bytesFromJson(response.body),
-          },
-          filename: Value(_filename(response, uri)),
-          updated: DateTime.now(),
-        ),
-      );
-      return LoadResult.load;
-    } on SocketException {
+      uri = Uri.parse(url);
+      response = await fetcher.get(uri);
+    } on FetchConnectionException {
       return LoadResult.connectionError;
-    } on http.ClientException {
-      return resultOfClientException();
+    } on FormatException {
+      return LoadResult.formatError;
+    } on Exception {
+      return LoadResult.urlError;
+    }
+    if (response.statusCode != 200) {
+      return LoadResult.failed;
+    }
+
+    final Uint8List bytes;
+    try {
+      bytes = switch (responseType) {
+        ResponseType.bodyBytes => response.bodyBytes,
+        ResponseType.bodyText => _bytesFromJson(response.bodyBytes),
+      };
     } on FormatException {
       return LoadResult.formatError;
     }
+
+    await database.insertCache(
+      CachesCompanion.insert(
+        url: url,
+        group: group,
+        bytes: bytes,
+        filename: Value(_filename(response, uri)),
+        updated: DateTime.now(),
+      ),
+    );
+    return LoadResult.load;
   }
 
   /// Decrypts the cached file at [url] with [type], or returns `null` if the
@@ -279,14 +292,15 @@ class EncryptFileLoader {
 /// What a loader closes. The finalizer holds it, so it must not refer to the
 /// loader.
 final class _Resources {
-  _Resources(this.lease, this._client);
+  _Resources(this.lease, this._fetcher);
 
   final DatabaseLease lease;
-  final http.Client? _client;
-  http.Client? _ownClient;
+  final FileFetcher? _fetcher;
+  HttpFileFetcher? _ownFetcher;
   Future<void>? _closed;
 
-  http.Client get client => _client ?? (_ownClient ??= http.Client());
+  FileFetcher get fetcher =>
+      _fetcher ?? (_ownFetcher ??= HttpFileFetcher(http.Client()));
 
   Future<void> close() => _closed ??= _close();
 
@@ -294,13 +308,13 @@ final class _Resources {
     try {
       await lease.release();
     } finally {
-      _ownClient?.close();
+      _ownFetcher?.client.close();
     }
   }
 }
 
-Uint8List _bytesFromJson(String body) {
-  final Object? json = jsonDecode(body);
+Uint8List _bytesFromJson(Uint8List body) {
+  final Object? json = jsonDecode(utf8.decode(body));
   if (json is! List<Object?>) {
     throw const FormatException('Expected a JSON array of bytes');
   }
@@ -308,16 +322,18 @@ Uint8List _bytesFromJson(String body) {
   final bytes = Uint8List(json.length);
   for (var i = 0; i < json.length; i++) {
     final value = json[i];
-    if (value is! int || value < 0 || value > 255) {
+    // Compiled to JavaScript, jsonDecode returns 1.0 as the int 1, so numbers
+    // like 1.0 are bytes on every platform.
+    if (value is! num || value < 0 || value > 255 || value % 1 != 0) {
       throw FormatException('Expected a byte at index $i, but got $value');
     }
-    bytes[i] = value;
+    bytes[i] = value.toInt();
   }
   return bytes;
 }
 
-String? _filename(http.Response response, Uri uri) {
-  final disposition = response.headers['content-disposition'];
+String? _filename(FetchResponse response, Uri uri) {
+  final disposition = response.contentDisposition;
   if (disposition != null) {
     final filename = filenameFromContentDisposition(disposition);
     if (filename != null) {

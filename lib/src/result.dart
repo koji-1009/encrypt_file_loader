@@ -1,3 +1,5 @@
+/// @docImport 'package:encrypt_file_loader/src/fetcher.dart';
+/// @docImport 'package:encrypt_file_loader/src/http_file_fetcher.dart';
 /// @docImport 'package:encrypt_file_loader/src/loader.dart';
 library;
 
@@ -28,20 +30,18 @@ class LoaderFailed implements LoaderResult {
 }
 
 /// No response was received, for example because the server could not be
-/// reached.
+/// reached: the fetcher threw a [FetchConnectionException].
 ///
-/// On the web, the browser reports every such failure, including a blocked
-/// cross-origin request, as a `ClientException` of package:http. On other
-/// platforms, these failures are a `SocketException`.
+/// [HttpFileFetcher] throws it for every `ClientException`, `IOException` and
+/// `TimeoutException` of its client, which on the web include a blocked
+/// cross-origin request.
 @immutable
 class LoaderConnectionError implements LoaderResult {
   const LoaderConnectionError();
 }
 
-/// A `ClientException` of package:http that isn't a `SocketException`, for
-/// example because the response wasn't valid HTTP.
-///
-/// On the web, a `ClientException` is a [LoaderConnectionError] instead.
+/// The fetcher threw an [Exception] that is neither a
+/// [FetchConnectionException] nor a [FormatException].
 @immutable
 class LoaderUrlError implements LoaderResult {
   const LoaderUrlError();
