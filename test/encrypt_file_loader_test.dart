@@ -350,23 +350,28 @@ void main() {
     }
   });
 
-  test('a bodyText response with bytes from 0 to 255 is stored', () async {
-    final mocked = EncryptFileLoader.withExecutor(
-      executor,
-      fetcher: _FakeFetcher((url) async => _ok('[0, 1, 255]')),
-    );
-    addTearDown(mocked.close);
+  test('a bodyText response with bytes from 0 to 255, written like 1 or 1.0, '
+      'is stored', () async {
+    const bytes = [0, 1, 255];
+    for (final body in ['[0, 1, 255]', '[0.0, 1e0, 2.55e2]']) {
+      final mocked = EncryptFileLoader.withExecutor(
+        executor,
+        fetcher: _FakeFetcher((url) async => _ok(body)),
+      );
 
-    final result = await mocked.loadAndDecrypt(
-      url: 'https://example.com/bytes',
-      type: const TypePlain(),
-      responseType: ResponseType.bodyText,
-    );
+      final result = await mocked.loadAndDecrypt(
+        url: 'https://example.com/${Uri.encodeComponent(body)}',
+        type: const TypePlain(),
+        responseType: ResponseType.bodyText,
+      );
 
-    expect(
-      result,
-      isA<LoaderSuccess>().having((result) => result.data, 'data', [0, 1, 255]),
-    );
+      expect(
+        result,
+        isA<LoaderSuccess>().having((result) => result.data, 'data', bytes),
+        reason: body,
+      );
+      await mocked.close();
+    }
   });
 
   test('a file that cannot be decrypted is a LoaderDecryptError', () async {
