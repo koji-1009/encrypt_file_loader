@@ -78,18 +78,28 @@ void main() {
     }
   });
 
-  test('the file expires as the caching headers of the response say', () async {
+  test('with useCacheHeaders, the file expires as the caching headers of the '
+      'response say, and otherwise it never expires', () async {
     final expiries = <Map<String, String>, DateTime?>{
       {}: null,
       {'cache-control': 'max-age=60'}: fixed.add(const Duration(minutes: 1)),
       {'cache-control': 'no-store'}: fixed,
     };
     for (final MapEntry(key: headers, value: expiresAt) in expiries.entries) {
-      final source = _respond(http.Response('', 200, headers: headers));
+      final response = http.Response('', 200, headers: headers);
+      final source = HttpFileSource(
+        MockClient((request) async => response),
+        useCacheHeaders: true,
+      );
 
       expect(
         (await source.fetch(_key)).expiresAt,
         expiresAt,
+        reason: '$headers',
+      );
+      expect(
+        (await _respond(response).fetch(_key)).expiresAt,
+        isNull,
         reason: '$headers',
       );
     }
@@ -206,7 +216,8 @@ void main() {
     }
   });
 
-  test('sources of the same client and response type are equal', () {
+  test('sources of the same client, response type and useCacheHeaders are '
+      'equal', () {
     final client = MockClient((request) async => http.Response('', 200));
     final other = MockClient((request) async => http.Response('', 200));
 
@@ -216,6 +227,10 @@ void main() {
     expect(
       HttpFileSource(client),
       isNot(HttpFileSource(client, responseType: ResponseType.bodyText)),
+    );
+    expect(
+      HttpFileSource(client),
+      isNot(HttpFileSource(client, useCacheHeaders: true)),
     );
   });
 }

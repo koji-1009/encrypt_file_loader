@@ -37,13 +37,10 @@ enum ResponseType {
 /// * an [HttpStatusException] for a status other than 200.
 ///
 /// The file name is taken from the `Content-Disposition` header, `filename*`
-/// before `filename`, or else from the last segment of the URL's path. The
-/// file expires as the `Cache-Control`, `Age` and `Expires` headers say:
-/// at once for `no-store` or `no-cache`, after `max-age` less `Age`, or else
-/// at `Expires`. Without them, it never expires.
+/// before `filename`, or else from the last segment of the URL's path.
 ///
-/// Sources with the same [client] and [responseType] are equal, so loaders
-/// count them as the same source when they share downloads.
+/// Sources with the same [client], [responseType] and [useCacheHeaders] are
+/// equal, so loaders count them as the same source when they share downloads.
 @immutable
 final class HttpFileSource implements FileSource {
   /// Creates a source that sends requests with [client], which it doesn't
@@ -51,11 +48,20 @@ final class HttpFileSource implements FileSource {
   const HttpFileSource(
     this.client, {
     this.responseType = ResponseType.bodyBytes,
+    this.useCacheHeaders = false,
   });
 
   final http.Client client;
 
   final ResponseType responseType;
+
+  /// Whether a file expires as the `Cache-Control`, `Age` and `Expires`
+  /// headers of its response say: at once for `no-store` or `no-cache`, after
+  /// `max-age` less `Age`, or else at `Expires`.
+  ///
+  /// When this is `false`, the default, or the response has none of these
+  /// headers, the file never expires.
+  final bool useCacheHeaders;
 
   @override
   Future<SourceFile> fetch(String key) async {
@@ -80,7 +86,9 @@ final class HttpFileSource implements FileSource {
         ResponseType.bodyText => _bytesFromJson(response.bodyBytes),
       },
       filename: _filename(response.headers['content-disposition'], url),
-      expiresAt: expiresAtFromHeaders(response.headers, now()),
+      expiresAt: useCacheHeaders
+          ? expiresAtFromHeaders(response.headers, now())
+          : null,
     );
   }
 
@@ -88,10 +96,12 @@ final class HttpFileSource implements FileSource {
   bool operator ==(Object other) =>
       other is HttpFileSource &&
       identical(other.client, client) &&
-      other.responseType == responseType;
+      other.responseType == responseType &&
+      other.useCacheHeaders == useCacheHeaders;
 
   @override
-  int get hashCode => Object.hash(identityHashCode(client), responseType);
+  int get hashCode =>
+      Object.hash(identityHashCode(client), responseType, useCacheHeaders);
 }
 
 /// Thrown by [HttpFileSource] when no response was received, for example

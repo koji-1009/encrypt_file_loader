@@ -61,12 +61,19 @@ Only files that were fetched are cached, so the next call for a key whose fetch 
 
 A source gives each file the time it expires, or none. Once a file has expired, `load` and `loadAndDecrypt` fetch it again, and `getData` returns `null` for it. A file that the source gives no expiry never expires.
 
-An `HttpFileSource` takes the expiry from the response:
+By default, an `HttpFileSource`, which the loader uses without `source`, gives no expiry, so its files never expire. With `useCacheHeaders: true`, it takes the expiry from the response:
 
 * `Cache-Control: no-store` or `no-cache` makes the file expire at once: it is decrypted, and the next call fetches it again.
 * Otherwise, `Cache-Control: max-age`, less the `Age` of the response, gives the time the file is fresh.
 * Otherwise, `Expires` gives the time it expires. An `Expires` that isn't a valid HTTP date makes the file expire at once.
 * Without these headers, the file never expires.
+
+```dart
+final client = http.Client();
+final loader = EncryptFileLoader(
+  source: HttpFileSource(client, useCacheHeaders: true),
+);
+```
 
 To give every file the same lifetime, whatever its source says, wrap the source in a `MaxAgeSource`:
 
@@ -161,7 +168,7 @@ final loader = EncryptFileLoader.withExecutor(executor);
 
 A loader fetches files from a `FileSource`, which takes a key and returns the file's bytes, its name and when it expires. Every constructor takes one as `source`. Without `source`, the loader uses an `HttpFileSource` with a `Client` from [http](https://pub.dev/packages/http) that the loader creates, uses for all of its fetches, and closes in `close()`.
 
-`HttpFileSource` sends a GET request for the URL of the key. It takes the file name from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. A file name is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`. It takes the expiry from the [caching headers](#expiry).
+`HttpFileSource` sends a GET request for the URL of the key. It takes the file name from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. A file name is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`. With `useCacheHeaders: true`, it takes the expiry from the [caching headers](#expiry).
 
 By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText`.
 
@@ -208,7 +215,7 @@ final loader = EncryptFileLoader(source: DioFileSource(dio.Dio()));
 
 * The loader doesn't close the client of a source: close it yourself when no loader uses it anymore.
 * The source isn't part of the database settings, so loaders that share a database can use different sources.
-* Loads of the same key that run at the same time, on loaders that share a cache and use equal sources, share one fetch, which stores the file with the `group` of the call that started it. `HttpFileSource`s are equal when they use the same client and `responseType`, and `MaxAgeSource`s when their sources are equal and their `maxAge` is the same. Each loader that you create without `source` has its own client, so its loads share fetches only with each other.
+* Loads of the same key that run at the same time, on loaders that share a cache and use equal sources, share one fetch, which stores the file with the `group` of the call that started it. `HttpFileSource`s are equal when they use the same client, `responseType` and `useCacheHeaders`, and `MaxAgeSource`s when their sources are equal and their `maxAge` is the same. Each loader that you create without `source` has its own client, so its loads share fetches only with each other.
 
 ## Using your own store
 
@@ -238,7 +245,7 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 * `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` are now one `LoaderFetchError`, which holds the exception that the source threw: an `HttpStatusException`, a `FetchConnectionException` or a `FormatException` from an `HttpFileSource`. Switches over `LoaderResult` that list every class must change.
 * `LoadResult` is now a sealed class instead of an enum: `LoadResult.cached` is `LoadCached`, `LoadResult.load` is `LoadDownloaded`, and the failures are `LoadFailed`, which holds the exception.
 * Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderFetchError` with a `FetchConnectionException` now.
-* Files expire as the caching headers of their responses say, so a file whose response has `Cache-Control: max-age`, `no-cache` or `no-store`, or `Expires`, is fetched again once it has expired. 5.x kept every file until it was deleted. To keep files longer, wrap the source in a `MaxAgeSource`.
+* Files can expire: a source gives each file an expiry, after which it is fetched again. The default source, as in 5.x, gives none, so its files are kept until they are deleted. Pass `HttpFileSource(client, useCacheHeaders: true)` to follow the caching headers of the responses, or wrap a source in a `MaxAgeSource`.
 * The database gets the column `expires_at` when a loader first opens it. Files cached by 5.x never expire.
 * With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `FormatException`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits. Numbers such as `1.0` count as integers.
 * The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, as do the names `.` and `..`, and a file name is only the part after the last `/` or `\`.
