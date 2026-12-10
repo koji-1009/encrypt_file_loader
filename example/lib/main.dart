@@ -33,16 +33,11 @@ class MyHomePage extends StatefulWidget {
 
 class _MyHomePageState extends State<MyHomePage> {
   final _loader = EncryptFileLoader();
-  // aes_cbc.json holds its bytes as a JSON array.
-  final _bodyTextLoader = EncryptFileLoader(
-    responseType: ResponseType.bodyText,
-  );
   String _result = 'no loaded data';
 
   @override
   void dispose() {
     unawaited(_loader.close());
-    unawaited(_bodyTextLoader.close());
     super.dispose();
   }
 
@@ -110,9 +105,10 @@ class _MyHomePageState extends State<MyHomePage> {
                   222,
                 ]);
 
-                final value = await _bodyTextLoader.loadAndDecrypt(
+                final value = await _loader.loadAndDecrypt(
                   key: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/aes_cbc.json',
                   type: TypeAesCbc(key: key, iv: iv),
+                  responseType: ResponseType.bodyText,
                 );
 
                 setState(() {

@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
 import 'package:encrypt_file_loader/src/clock.dart';
@@ -11,13 +9,8 @@ import 'package:http/testing.dart';
 
 const _key = 'https://example.com/dir/file.bin';
 
-HttpFileSource _respond(
-  http.Response response, {
-  ResponseType responseType = ResponseType.bodyBytes,
-}) => HttpFileSource(
-  MockClient((request) async => response),
-  responseType: responseType,
-);
+HttpFileSource _respond(http.Response response) =>
+    HttpFileSource(MockClient((request) async => response));
 
 void main() {
   final fixed = DateTime.utc(2026, 12, 10, 12);
@@ -175,59 +168,13 @@ void main() {
     await expectLater(source.fetch('http://['), throwsFormatException);
   });
 
-  test('a bodyText response with bytes from 0 to 255, written like 1 or 1.0, '
-      'is the file', () async {
-    for (final body in ['[0, 1, 255]', '[0.0, 1e0, 2.55e2]']) {
-      final source = _respond(
-        http.Response(body, 200),
-        responseType: ResponseType.bodyText,
-      );
-
-      expect((await source.fetch(_key)).bytes, [0, 1, 255], reason: body);
-    }
-  });
-
-  test('a bodyText response that is not an array of bytes is a '
-      'FormatException', () async {
-    final bodies = {
-      for (final text in [
-        'not json',
-        '{"bytes": [1, 2]}',
-        '["1"]',
-        '[1.5]',
-        '[256]',
-        '[-1]',
-        '[1, null]',
-      ])
-        text: utf8.encode(text),
-      'not UTF-8': Uint8List.fromList([0x5B, 0xFF, 0x5D]),
-    };
-    for (final MapEntry(key: name, value: body) in bodies.entries) {
-      final source = _respond(
-        http.Response.bytes(body, 200),
-        responseType: ResponseType.bodyText,
-      );
-
-      await expectLater(
-        source.fetch(_key),
-        throwsFormatException,
-        reason: name,
-      );
-    }
-  });
-
-  test('sources of the same client, response type and useCacheHeaders are '
-      'equal', () {
+  test('sources of the same client and useCacheHeaders are equal', () {
     final client = MockClient((request) async => http.Response('', 200));
     final other = MockClient((request) async => http.Response('', 200));
 
     expect(HttpFileSource(client), HttpFileSource(client));
     expect(HttpFileSource(client).hashCode, HttpFileSource(client).hashCode);
     expect(HttpFileSource(client), isNot(HttpFileSource(other)));
-    expect(
-      HttpFileSource(client),
-      isNot(HttpFileSource(client, responseType: ResponseType.bodyText)),
-    );
     expect(
       HttpFileSource(client),
       isNot(HttpFileSource(client, useCacheHeaders: true)),

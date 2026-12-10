@@ -36,16 +36,26 @@ The first call for a key fetches the file from the loader's [source](#using-your
 | `TypeAesGcm(key:, iv:, authTag:, additionalData:, tagLength:)` | `AesGcmSecretKey.decryptBytes`, after `authTag`, if given, is appended to the file |
 | `TypeRsaOaep(key:, label:)`                                    | `RsaOaepPrivateKey.decryptBytes`                                                   |
 
+By default, the bytes that the source fetches, such as the response body, are the file. If they are a JSON array of the file's bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText` to the call, which reads them before caching the file. One loader can read each file as its call says:
+
+```dart
+final result = await loader.loadAndDecrypt(
+  key: 'https://example.com/file.json',
+  type: TypeAesCbc(key: key, iv: iv),
+  responseType: ResponseType.bodyText,
+);
+```
+
 ## Results
 
 `loadAndDecrypt` returns one of these results:
 
-| Result               | Meaning                                                                                                                                                   |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LoaderSuccess`      | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                      |
-| `LoaderDecryptError` | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`. |
-| `LoaderFetchError`   | The file wasn't cached, and the source couldn't fetch it. It holds the `error` that the source threw and its `stackTrace`.                                |
-| `LoaderEmpty`        | The file was loaded, but it was deleted from the cache before it was read.                                                                                |
+| Result               | Meaning                                                                                                                                                                          |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LoaderSuccess`      | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                             |
+| `LoaderDecryptError` | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                        |
+| `LoaderFetchError`   | The file wasn't cached, and the source couldn't fetch it, or the fetched bytes weren't what `responseType` says, a `FormatException`. It holds the `error` and its `stackTrace`. |
+| `LoaderEmpty`        | The file was loaded, but it was deleted from the cache before it was read.                                                                                                       |
 
 The `error` of a `LoaderFetchError` from the default source, an `HttpFileSource`, is one of these exceptions:
 
@@ -53,7 +63,7 @@ The `error` of a `LoaderFetchError` from the default source, an `HttpFileSource`
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `HttpStatusException`      | The server responded with a status other than 200. It holds the `statusCode` and the `url`.                                                                                         |
 | `FetchConnectionException` | No response was received, for example because the server couldn't be reached. It holds the `cause` that the client threw. On the web, this includes a blocked cross-origin request. |
-| `FormatException`          | The key isn't a URL, or a response read with `ResponseType.bodyText` isn't a JSON array of integers from 0 to 255.                                                                  |
+| `FormatException`          | The key isn't a URL.                                                                                                                                                                |
 
 Only files that were fetched are cached, so the next call for a key whose fetch failed fetches it again.
 
@@ -170,14 +180,6 @@ A loader fetches files from a `FileSource`, which takes a key and returns the fi
 
 `HttpFileSource` sends a GET request for the URL of the key. It takes the file name from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. A file name is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`. With `useCacheHeaders: true`, it takes the expiry from the [caching headers](#expiry).
 
-By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText` to the loader's constructor, or to the `HttpFileSource` that you pass as `source`:
-
-```dart
-final loader = EncryptFileLoader(responseType: ResponseType.bodyText);
-```
-
-A constructor given both `source` and `responseType` throws an `ArgumentError`.
-
 To use your own `Client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests, pass it to an `HttpFileSource`. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
 
 ```dart
@@ -221,7 +223,7 @@ final loader = EncryptFileLoader(source: DioFileSource(dio.Dio()));
 
 * The loader doesn't close the client of a source: close it yourself when no loader uses it anymore.
 * The source isn't part of the database settings, so loaders that share a database can use different sources.
-* Loads of the same key that run at the same time, on loaders that share a cache and use equal sources, share one fetch, which stores the file with the `group` of the call that started it. `HttpFileSource`s are equal when they use the same client, `responseType` and `useCacheHeaders`, and `MaxAgeSource`s when their sources are equal and their `maxAge` is the same. Each loader that you create without `source` has its own client, so its loads share fetches only with each other.
+* Loads of the same key that run at the same time, on loaders that share a cache and use equal sources, share one fetch, which stores the file with the `group` of the call that started it. Loads with different `responseType`s fetch separately. `HttpFileSource`s are equal when they use the same client and `useCacheHeaders`, and `MaxAgeSource`s when their sources are equal and their `maxAge` is the same. Each loader that you create without `source` has its own client, so its loads share fetches only with each other.
 
 ## Using your own store
 
@@ -246,7 +248,6 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 * Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
 * The methods of a closed loader throw a `StateError`.
 * The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`. The default source reads it as a URL.
-* `responseType` is now an argument of the loader's constructor, or of `HttpFileSource`, instead of `loadAndDecrypt` and `load`. Use a loader for each response type.
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing.
 * `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` are now one `LoaderFetchError`, which holds the exception that the source threw: an `HttpStatusException`, a `FetchConnectionException` or a `FormatException` from an `HttpFileSource`. Switches over `LoaderResult` that list every class must change.
 * `LoadResult` is now a sealed class instead of an enum: `LoadResult.cached` is `LoadCached`, `LoadResult.load` is `LoadDownloaded`, and the failures are `LoadFailed`, which holds the exception.

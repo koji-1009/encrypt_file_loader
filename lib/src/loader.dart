@@ -8,6 +8,7 @@ import 'package:encrypt_file_loader/src/crypto_type.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
 import 'package:encrypt_file_loader/src/drift/drift_cache_store.dart';
 import 'package:encrypt_file_loader/src/http_file_source.dart';
+import 'package:encrypt_file_loader/src/response_type.dart';
 import 'package:encrypt_file_loader/src/result.dart';
 import 'package:encrypt_file_loader/src/source.dart';
 import 'package:flutter/foundation.dart';
@@ -18,22 +19,19 @@ import 'package:path_provider/path_provider.dart';
 typedef DecryptResult = ({Uint8List data, String? filename});
 
 /// The fetches that are running, by the cache they store in: the shared drift
-/// database, or the [CacheStore]. Within a cache, by key and source.
-final _fetching = Expando<Map<(String, FileSource), Future<LoadResult>>>();
+/// database, or the [CacheStore]. Within a cache, by key, source and response
+/// type.
+final _fetching =
+    Expando<Map<(String, FileSource, ResponseType), Future<LoadResult>>>();
 
 /// Fetches files from a [FileSource], caches them, and decrypts them.
 ///
 /// Files are fetched from the `source` passed to the constructor, or else
-/// with an [HttpFileSource] on a client that the loader creates, which reads
-/// the response body as the constructor's `responseType` says. A cached file
-/// is fetched again once it has expired, as [SourceFile.expiresAt] says.
+/// with an [HttpFileSource] on a client that the loader creates. A cached
+/// file is fetched again once it has expired, as [SourceFile.expiresAt] says.
 ///
 /// A loader closes only what it creates: it leaves open an executor or a
 /// store that you pass to it, and the client of a `source`.
-///
-/// Every constructor throws an [ArgumentError] if it is given both `source`
-/// and `responseType`: give the [ResponseType] to the [HttpFileSource]
-/// instead.
 class EncryptFileLoader {
   /// Creates a loader that caches files in the drift database called [name],
   /// which is opened by the first method call that needs it.
@@ -63,7 +61,6 @@ class EncryptFileLoader {
     Uri? sqlite3Wasm,
     Uri? driftWorker,
     FileSource? source,
-    ResponseType? responseType,
   }) : this._drift(
          DriftCacheStore(
            DatabaseLease.named((
@@ -74,7 +71,6 @@ class EncryptFileLoader {
            )),
          ),
          source,
-         responseType,
        );
 
   /// Creates a loader that caches files in a drift database on [executor],
@@ -92,50 +88,23 @@ class EncryptFileLoader {
   /// that, so if other connections may lock the file while [executor] opens,
   /// set the timeout when you create [executor], for example with
   /// `PRAGMA busy_timeout` in its `setup`.
-  EncryptFileLoader.withExecutor(
-    QueryExecutor executor, {
-    FileSource? source,
-    ResponseType? responseType,
-  }) : this._drift(
-         DriftCacheStore(DatabaseLease.executor(executor)),
-         source,
-         responseType,
-       );
+  EncryptFileLoader.withExecutor(QueryExecutor executor, {FileSource? source})
+    : this._drift(DriftCacheStore(DatabaseLease.executor(executor)), source);
 
   /// Creates a loader that caches files in [store], which it doesn't close.
   ///
   /// Loaders created with the same [store] object share downloads.
-  EncryptFileLoader.withStore(
-    CacheStore store, {
-    FileSource? source,
-    ResponseType? responseType,
-  }) : this._(store, null, source, responseType);
+  EncryptFileLoader.withStore(CacheStore store, {FileSource? source})
+    : this._(store, null, source);
 
-  EncryptFileLoader._drift(
-    DriftCacheStore store,
-    FileSource? source,
-    ResponseType? responseType,
-  ) : this._(store, store.close, source, responseType);
+  EncryptFileLoader._drift(DriftCacheStore store, FileSource? source)
+    : this._(store, store.close, source);
 
   EncryptFileLoader._(
     CacheStore store,
     Future<void> Function()? closeStore,
     FileSource? source,
-    ResponseType? responseType,
-  ) : _resources = _Resources(
-        store,
-        closeStore,
-        source,
-        responseType ?? ResponseType.bodyBytes,
-      ) {
-    if (source != null && responseType != null) {
-      throw ArgumentError.value(
-        responseType,
-        'responseType',
-        'must not be given with a source: '
-            'give it to the HttpFileSource instead',
-      );
-    }
+  ) : _resources = _Resources(store, closeStore, source) {
     _finalizer.attach(this, _resources, detach: _resources);
   }
 
@@ -152,9 +121,10 @@ class EncryptFileLoader {
   Future<LoaderResult> loadAndDecrypt({
     required String key,
     required CryptoType type,
+    ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
   }) => _resources.run(() async {
-    switch (await _load(key: key, group: group)) {
+    switch (await _load(key: key, responseType: responseType, group: group)) {
       case LoadCached() || LoadDownloaded():
         // The file may have expired since it was loaded, as one that the
         // source makes expire at once has: it is still the file just loaded.
@@ -186,14 +156,26 @@ class EncryptFileLoader {
   /// Fetches the file of [key] and caches it, unless it is cached already and
   /// hasn't expired.
   ///
+  /// [responseType] tells how the fetched bytes hold the file. A
+  /// [FormatException] from reading them is a [LoadFailed].
+  ///
   /// Calls for the same [key] that run at the same time, on loaders that
-  /// share a cache and fetch with equal sources, share one fetch and its
-  /// result. The file is stored with the [group] of the call that started the
-  /// fetch.
-  Future<LoadResult> load({required String key, String group = 'no_group'}) =>
-      _resources.run(() => _load(key: key, group: group));
+  /// share a cache and fetch with equal sources, with the same
+  /// [responseType], share one fetch and its result. The file is stored with
+  /// the [group] of the call that started the fetch.
+  Future<LoadResult> load({
+    required String key,
+    ResponseType responseType = ResponseType.bodyBytes,
+    String group = 'no_group',
+  }) => _resources.run(
+    () => _load(key: key, responseType: responseType, group: group),
+  );
 
-  Future<LoadResult> _load({required String key, required String group}) async {
+  Future<LoadResult> _load({
+    required String key,
+    required ResponseType responseType,
+    required String group,
+  }) async {
     final cached = await _store.get(key);
     if (cached != null && !_hasExpired(cached)) {
       return const LoadCached();
@@ -202,16 +184,23 @@ class EncryptFileLoader {
     final store = _store;
     final source = _resources.source;
     final fetching = _fetching[await _scope()] ??= {};
-    final running = fetching[(key, source)];
+    final fetchKey = (key, source, responseType);
+    final running = fetching[fetchKey];
     if (running != null) {
       return running;
     }
 
-    final started = _fetch(store, source, key: key, group: group);
-    fetching[(key, source)] = started;
+    final started = _fetch(
+      store,
+      source,
+      key: key,
+      responseType: responseType,
+      group: group,
+    );
+    fetching[fetchKey] = started;
     started.whenComplete(() {
-      if (identical(fetching[(key, source)], started)) {
-        fetching.remove((key, source));
+      if (identical(fetching[fetchKey], started)) {
+        fetching.remove(fetchKey);
       }
     }).ignore();
     return started;
@@ -228,11 +217,14 @@ class EncryptFileLoader {
     CacheStore store,
     FileSource source, {
     required String key,
+    required ResponseType responseType,
     required String group,
   }) async {
     final SourceFile file;
+    final Uint8List bytes;
     try {
       file = await source.fetch(key);
+      bytes = fileFromBody(responseType, file.bytes);
     } on Exception catch (error, stackTrace) {
       return LoadFailed(error: error, stackTrace: stackTrace);
     }
@@ -240,7 +232,7 @@ class EncryptFileLoader {
     await store.put(
       key,
       CachedFile(
-        bytes: file.bytes,
+        bytes: bytes,
         filename: file.filename,
         group: group,
         updated: now(),
@@ -312,23 +304,18 @@ bool _hasExpired(CachedFile file) {
 /// What a loader uses and closes. The finalizer holds it, so it must not refer
 /// to the loader.
 final class _Resources {
-  _Resources(this.store, this._closeStore, this._source, this._responseType);
+  _Resources(this.store, this._closeStore, this._source);
 
   final CacheStore store;
   final Future<void> Function()? _closeStore;
   final FileSource? _source;
-  final ResponseType _responseType;
   HttpFileSource? _ownSource;
   Future<void>? _closed;
   int _running = 0;
   Completer<void>? _idle;
 
   FileSource get source =>
-      _source ??
-      (_ownSource ??= HttpFileSource(
-        http.Client(),
-        responseType: _responseType,
-      ));
+      _source ?? (_ownSource ??= HttpFileSource(http.Client()));
 
   Future<T> run<T>(Future<T> Function() action) async {
     if (_closed != null) {

@@ -404,18 +404,14 @@ void main() {
     );
   });
 
-  test('loadAndDecrypt decrypts AES-CBC, read by the responseType of the '
-      'loader', () async {
-    final bodyText = EncryptFileLoader.withExecutor(
-      executor,
-      responseType: ResponseType.bodyText,
-    );
-    addTearDown(bodyText.close);
+  test('one loader reads each file as the responseType of its call '
+      'says', () async {
     final key = await AesCbcSecretKey.importRawKey(_aesCbcKey);
 
-    final result = await bodyText.loadAndDecrypt(
+    final result = await loader.loadAndDecrypt(
       key: server.url('aes_cbc.json'),
       type: TypeAesCbc(key: key, iv: Uint8List.fromList(_aesCbcIv)),
+      responseType: ResponseType.bodyText,
     );
 
     expect(
@@ -424,6 +420,17 @@ void main() {
         (result) => utf8.decode(result.data),
         'text',
         'hello world',
+      ),
+    );
+    expect(
+      await loader.loadAndDecrypt(
+        key: server.url('plain.json'),
+        type: const TypePlain(),
+      ),
+      isA<LoaderSuccess>().having(
+        (result) => result.data,
+        'data',
+        File('fixture/plain.json').readAsBytesSync(),
       ),
     );
   });
@@ -506,26 +513,70 @@ void main() {
     }
   });
 
-  test('a file that cannot be decrypted is a LoaderDecryptError', () async {
-    final client = http.Client();
-    addTearDown(client.close);
-    final bodyText = EncryptFileLoader.withExecutor(
-      executor,
-      source: HttpFileSource(client, responseType: ResponseType.bodyText),
+  test('bytes that are not what the responseType says are a FormatException, '
+      'and are not cached', () async {
+    final mocked = withSource((key) async => _file('not json'));
+
+    expect(
+      await mocked.loadAndDecrypt(
+        key: _key,
+        type: const TypePlain(),
+        responseType: ResponseType.bodyText,
+      ),
+      isA<LoaderFetchError>().having(
+        (result) => result.error,
+        'error',
+        isFormatException,
+      ),
     );
-    addTearDown(bodyText.close);
+    expect(
+      await mocked.load(key: _key, responseType: ResponseType.bodyText),
+      isA<LoadFailed>().having(
+        (result) => result.error,
+        'error',
+        isFormatException,
+      ),
+    );
+    expect(await mocked.getData(key: _key, type: const TypePlain()), isNull);
+  });
+
+  test('concurrent loads of one key with different response types fetch '
+      'separately', () async {
+    var fetches = 0;
+    final response = Completer<SourceFile>();
+    final mocked = withSource((key) {
+      fetches++;
+      return response.future;
+    });
+
+    final loads = Future.wait([
+      mocked.load(key: _key),
+      mocked.load(key: _key, responseType: ResponseType.bodyText),
+    ]);
+    await pumpEventQueue();
+    response.complete(_file('[1, 2]'));
+
+    expect(await loads, [isA<LoadDownloaded>(), isA<LoadDownloaded>()]);
+    expect(fetches, 2);
+  });
+
+  test('a file that cannot be decrypted is a LoaderDecryptError', () async {
     final url = server.url('aes_cbc.json');
     final wrongKey = await AesCbcSecretKey.importRawKey(List.filled(16, 0));
     final type = TypeAesCbc(key: wrongKey, iv: Uint8List.fromList(_aesCbcIv));
 
     expect(
-      await bodyText.loadAndDecrypt(key: url, type: type),
+      await loader.loadAndDecrypt(
+        key: url,
+        type: type,
+        responseType: ResponseType.bodyText,
+      ),
       isA<LoaderDecryptError>()
           .having((result) => result.error, 'error', isA<OperationError>())
           .having((result) => result.stackTrace, 'stackTrace', isNotNull),
     );
     await expectLater(
-      bodyText.getData(key: url, type: type),
+      loader.getData(key: url, type: type),
       throwsA(isA<OperationError>()),
     );
   });
@@ -776,32 +827,6 @@ void main() {
 
     expect(await _busyTimeout(plain), 5000);
     expect(await _busyTimeout(configured), 1234);
-  });
-
-  test('a responseType given with a source is an ArgumentError', () {
-    final source = _FakeSource((key) async => _file('data'));
-    const responseType = ResponseType.bodyText;
-
-    expect(
-      () => EncryptFileLoader(source: source, responseType: responseType),
-      throwsArgumentError,
-    );
-    expect(
-      () => EncryptFileLoader.withExecutor(
-        executor,
-        source: source,
-        responseType: responseType,
-      ),
-      throwsArgumentError,
-    );
-    expect(
-      () => EncryptFileLoader.withStore(
-        _MemoryStore(),
-        source: source,
-        responseType: responseType,
-      ),
-      throwsArgumentError,
-    );
   });
 
   test('the name must consist of letters, digits and underscores', () async {
