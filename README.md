@@ -58,7 +58,7 @@ Only files that were downloaded are cached, so the next call for a URL whose dow
 
 * `load` downloads and caches a file without decrypting it. It returns `LoadResult.cached` if the file was cached already, `LoadResult.load` if it was downloaded, and otherwise the failure that matches one of the results above.
 * `getData` decrypts a cached file, or returns `null` if the file isn't cached. Where `loadAndDecrypt` returns a `LoaderDecryptError`, `getData` throws the error.
-* The file name comes from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. It is only the part after the last `/` or `\`, and `null` if that is empty.
+* The file name comes from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. It is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`.
 * Each file is stored with the `group` of the call that downloaded it, `'no_group'` by default. `deleteGroup` deletes the files of a group, `deleteOldFiles` the files cached at or before a time, and `deleteAll` every file. Each returns how many files it deleted.
 * `vacuum` rebuilds the database file to take as little disk space as possible.
 
@@ -213,7 +213,7 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing. Switches over `LoaderResult` that list every class must add it.
 * Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderConnectionError` now.
 * With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `LoaderFormatError`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits.
-* The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, and a file name is only the part after the last `/` or `\`.
+* The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, as do the names `.` and `..`, and a file name is only the part after the last `/` or `\`.
 * On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
 * The cache that 4.x stored in IndexedDB on the web is no longer imported, so those files are downloaded again.
 * `sqlite3_flutter_libs` is no longer used: SQLite comes from the build hooks of sqlite3 3.x.

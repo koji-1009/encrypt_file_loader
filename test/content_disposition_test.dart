@@ -94,6 +94,24 @@ void main() {
     );
   });
 
+  test('the names . and .. give null, and filename* falls back to '
+      'filename', () {
+    for (final filename in ['.', '..', '../..']) {
+      expect(
+        filenameFromContentDisposition('attachment; filename="$filename"'),
+        isNull,
+        reason: filename,
+      );
+    }
+    expect(
+      filenameFromContentDisposition(
+        "attachment; filename*=UTF-8''..; "
+        'filename="ok.txt"',
+      ),
+      'ok.txt',
+    );
+  });
+
   test('a header without a file name gives null', () {
     expect(filenameFromContentDisposition('inline'), isNull);
     expect(filenameFromContentDisposition('attachment; filename=""'), isNull);

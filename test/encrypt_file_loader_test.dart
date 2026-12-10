@@ -90,21 +90,24 @@ void main() {
     }
   });
 
-  test('a file name from the URL is the last component of its decoded '
-      'path', () async {
+  test('a file name from the URL is the last component of its decoded path, '
+      'unless that is . or ..', () async {
     final mocked = EncryptFileLoader.withExecutor(
       executor,
       fetcher: _FakeFetcher((url) async => _ok('')),
     );
     addTearDown(mocked.close);
 
-    for (final url in [
-      'https://example.com/dir%2F..%2Fname.json',
-      'https://example.com/dir%5Cname.json',
-    ]) {
+    final filenames = {
+      'https://example.com/dir%2F..%2Fname.json': 'name.json',
+      'https://example.com/dir%5Cname.json': 'name.json',
+      'https://example.com/..%2F..': null,
+      'https://example.com/dir%5C.': null,
+    };
+    for (final MapEntry(key: url, value: filename) in filenames.entries) {
       expect(await mocked.load(url: url), LoadResult.load, reason: url);
       final result = await mocked.getData(url: url, type: const TypePlain());
-      expect(result?.filename, 'name.json', reason: url);
+      expect(result?.filename, filename, reason: url);
     }
   });
 
