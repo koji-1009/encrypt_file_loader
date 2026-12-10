@@ -876,11 +876,8 @@ Future<void> _collectGarbage() async {
   }
 }
 
-class _FixtureServer {
-  _FixtureServer._(this._server);
-
-  final HttpServer _server;
-  final List<String> requests = [];
+class _FixtureServer._(final HttpServer _server) {
+  final requests = <String>[];
 
   /// When set, responses wait for this future.
   Future<void>? hold;
@@ -918,11 +915,8 @@ class _FixtureServer {
   }
 }
 
-class _FakeSource implements FileSource {
-  _FakeSource(this._fetch);
-
-  final Future<SourceFile> Function(String key) _fetch;
-
+class _FakeSource(final Future<SourceFile> Function(String key) _fetch)
+    implements FileSource {
   @override
   Future<SourceFile> fetch(String key) => _fetch(key);
 }
@@ -978,9 +972,7 @@ class _MemoryStore implements CacheStore {
 
 class _TestException implements Exception {}
 
-class _RecordingClient extends MockClient {
-  _RecordingClient(super.fn);
-
+class _RecordingClient(super.fn) extends MockClient {
   bool closed = false;
 
   @override
@@ -1001,7 +993,7 @@ class _CloseCounter extends QueryInterceptor {
 }
 
 class _OpenRecorder extends QueryInterceptor {
-  final Set<QueryExecutorUser> users = {};
+  final users = <QueryExecutorUser>{};
 
   @override
   Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {

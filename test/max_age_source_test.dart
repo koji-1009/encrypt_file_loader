@@ -55,11 +55,7 @@ void main() {
   });
 }
 
-class _Fixed implements FileSource {
-  _Fixed(this._file);
-
-  final SourceFile _file;
-
+class _Fixed(final SourceFile _file) implements FileSource {
   @override
   Future<SourceFile> fetch(String key) async => _file;
 }

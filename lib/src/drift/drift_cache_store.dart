@@ -4,11 +4,7 @@ import 'package:encrypt_file_loader/src/drift/database_lease.dart';
 import 'package:encrypt_file_loader/src/drift/filename.dart';
 
 /// The [CacheStore] of the loaders that cache files in a drift database.
-final class DriftCacheStore implements CacheStore {
-  DriftCacheStore(this._lease);
-
-  final DatabaseLease _lease;
-
+final class DriftCacheStore(final DatabaseLease _lease) implements CacheStore {
   /// The database that loaders share: loads of the same key on it share one
   /// download.
   Future<Object> get scope => _lease.shared;

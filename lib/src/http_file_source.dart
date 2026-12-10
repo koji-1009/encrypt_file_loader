@@ -29,12 +29,8 @@ import 'package:http/http.dart' as http;
 /// Sources with the same [client] and [useCacheHeaders] are equal, so loaders
 /// count them as the same source when they share downloads.
 @immutable
-final class HttpFileSource implements FileSource {
-  /// Creates a source that sends requests with [client], which it doesn't
-  /// close.
-  const HttpFileSource(this.client, {this.useCacheHeaders = false});
-
-  final http.Client client;
+final class const HttpFileSource(
+  final http.Client client, {
 
   /// Whether a file expires as the `Cache-Control`, `Age` and `Expires`
   /// headers of its response say: at once for `no-store` or `no-cache`, after
@@ -42,7 +38,11 @@ final class HttpFileSource implements FileSource {
   ///
   /// When this is `false`, the default, or the response has none of these
   /// headers, the file never expires.
-  final bool useCacheHeaders;
+  final bool useCacheHeaders = false,
+}) implements FileSource {
+  /// Creates a source that sends requests with [client], which it doesn't
+  /// close.
+  this;
 
   @override
   Future<SourceFile> fetch(String key) async {
@@ -83,12 +83,10 @@ final class HttpFileSource implements FileSource {
 /// Thrown by [HttpFileSource] when no response was received, for example
 /// because the server couldn't be reached. On the web, this includes a blocked
 /// cross-origin request.
-final class FetchConnectionException implements Exception {
-  const FetchConnectionException([this.cause]);
-
+final class const FetchConnectionException([
   /// The error that the HTTP client threw.
-  final Object? cause;
-
+  final Object? cause,
+]) implements Exception {
   @override
   String toString() => cause == null
       ? 'FetchConnectionException'
@@ -97,13 +95,8 @@ final class FetchConnectionException implements Exception {
 
 /// Thrown by [HttpFileSource] when the server responded with a status other
 /// than 200.
-final class HttpStatusException implements Exception {
-  const HttpStatusException(this.statusCode, this.url);
-
-  final int statusCode;
-
-  final Uri url;
-
+final class const HttpStatusException(final int statusCode, final Uri url)
+    implements Exception {
   @override
   String toString() => 'HttpStatusException: $statusCode for $url';
 }

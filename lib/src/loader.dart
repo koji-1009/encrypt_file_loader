@@ -33,7 +33,11 @@ final _fetching =
 ///
 /// A loader closes only what it creates: it leaves open an executor or a
 /// store that you pass to it, and the client of a `source`.
-class EncryptFileLoader {
+class EncryptFileLoader._(
+  CacheStore store,
+  Future<void> Function()? closeStore,
+  FileSource? source,
+) {
   /// Creates a loader that caches files in the drift database called [name],
   /// which is opened by the first method call that needs it.
   ///
@@ -101,11 +105,7 @@ class EncryptFileLoader {
   EncryptFileLoader._drift(DriftCacheStore store, FileSource? source)
     : this._(store, store.close, source);
 
-  EncryptFileLoader._(
-    CacheStore store,
-    Future<void> Function()? closeStore,
-    FileSource? source,
-  ) : _resources = _Resources(store, closeStore, source) {
+  this : _resources = _Resources(store, closeStore, source) {
     _finalizer.attach(this, _resources, detach: _resources);
   }
 
@@ -304,12 +304,11 @@ bool _hasExpired(CachedFile file) {
 
 /// What a loader uses and closes. The finalizer holds it, so it must not refer
 /// to the loader.
-final class _Resources {
-  _Resources(this.store, this._closeStore, this._source);
-
-  final CacheStore store;
-  final Future<void> Function()? _closeStore;
-  final FileSource? _source;
+final class _Resources(
+  final CacheStore store,
+  final Future<void> Function()? _closeStore,
+  final FileSource? _source,
+) {
   HttpFileSource? _ownSource;
   Future<void>? _closed;
   int _running = 0;

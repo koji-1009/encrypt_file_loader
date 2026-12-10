@@ -13,7 +13,7 @@ Uint8List fileFromBody(ResponseType type, Uint8List body) => switch (type) {
 };
 
 Uint8List _bytesFromJson(Uint8List body) {
-  final Object? json = jsonDecode(utf8.decode(body));
+  final json = jsonDecode(utf8.decode(body)) as Object?;
   if (json is! List<Object?>) {
     throw const FormatException('Expected a JSON array of bytes');
   }

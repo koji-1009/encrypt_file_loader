@@ -13,23 +13,16 @@ typedef DatabaseConfig = ({
   Uri driftWorker,
 });
 
-final class DatabaseLocation {
-  const DatabaseLocation({
-    required this.key,
-    required this.settings,
-    required this.open,
-  });
-
+final class const DatabaseLocation({
   /// Identifies the database: its file on native platforms, and its name on
   /// the web.
-  final String key;
+  required final String key,
 
   /// The settings that all loaders of the database must share, or `null` if
   /// there are none.
-  final Object? settings;
-
-  final QueryExecutor Function() open;
-}
+  required final Object? settings,
+  required final QueryExecutor Function() open,
+});
 
 typedef Connect = QueryExecutor Function({
   required String name,
