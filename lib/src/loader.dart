@@ -24,11 +24,16 @@ final _fetching = Expando<Map<(String, FileSource), Future<LoadResult>>>();
 /// Fetches files from a [FileSource], caches them, and decrypts them.
 ///
 /// Files are fetched from the `source` passed to the constructor, or else
-/// with an [HttpFileSource] on a client that the loader creates. A cached
-/// file is fetched again once it has expired, as [SourceFile.expiresAt] says.
+/// with an [HttpFileSource] on a client that the loader creates, which reads
+/// the response body as the constructor's `responseType` says. A cached file
+/// is fetched again once it has expired, as [SourceFile.expiresAt] says.
 ///
 /// A loader closes only what it creates: it leaves open an executor or a
 /// store that you pass to it, and the client of a `source`.
+///
+/// Every constructor throws an [ArgumentError] if it is given both `source`
+/// and `responseType`: give the [ResponseType] to the [HttpFileSource]
+/// instead.
 class EncryptFileLoader {
   /// Creates a loader that caches files in the drift database called [name],
   /// which is opened by the first method call that needs it.
@@ -58,6 +63,7 @@ class EncryptFileLoader {
     Uri? sqlite3Wasm,
     Uri? driftWorker,
     FileSource? source,
+    ResponseType? responseType,
   }) : this._drift(
          DriftCacheStore(
            DatabaseLease.named((
@@ -68,6 +74,7 @@ class EncryptFileLoader {
            )),
          ),
          source,
+         responseType,
        );
 
   /// Creates a loader that caches files in a drift database on [executor],
@@ -85,23 +92,50 @@ class EncryptFileLoader {
   /// that, so if other connections may lock the file while [executor] opens,
   /// set the timeout when you create [executor], for example with
   /// `PRAGMA busy_timeout` in its `setup`.
-  EncryptFileLoader.withExecutor(QueryExecutor executor, {FileSource? source})
-    : this._drift(DriftCacheStore(DatabaseLease.executor(executor)), source);
+  EncryptFileLoader.withExecutor(
+    QueryExecutor executor, {
+    FileSource? source,
+    ResponseType? responseType,
+  }) : this._drift(
+         DriftCacheStore(DatabaseLease.executor(executor)),
+         source,
+         responseType,
+       );
 
   /// Creates a loader that caches files in [store], which it doesn't close.
   ///
   /// Loaders created with the same [store] object share downloads.
-  EncryptFileLoader.withStore(CacheStore store, {FileSource? source})
-    : this._(store, null, source);
+  EncryptFileLoader.withStore(
+    CacheStore store, {
+    FileSource? source,
+    ResponseType? responseType,
+  }) : this._(store, null, source, responseType);
 
-  EncryptFileLoader._drift(DriftCacheStore store, FileSource? source)
-    : this._(store, store.close, source);
+  EncryptFileLoader._drift(
+    DriftCacheStore store,
+    FileSource? source,
+    ResponseType? responseType,
+  ) : this._(store, store.close, source, responseType);
 
   EncryptFileLoader._(
     CacheStore store,
     Future<void> Function()? closeStore,
     FileSource? source,
-  ) : _resources = _Resources(store, closeStore, source) {
+    ResponseType? responseType,
+  ) : _resources = _Resources(
+        store,
+        closeStore,
+        source,
+        responseType ?? ResponseType.bodyBytes,
+      ) {
+    if (source != null && responseType != null) {
+      throw ArgumentError.value(
+        responseType,
+        'responseType',
+        'must not be given with a source: '
+            'give it to the HttpFileSource instead',
+      );
+    }
     _finalizer.attach(this, _resources, detach: _resources);
   }
 
@@ -278,18 +312,23 @@ bool _hasExpired(CachedFile file) {
 /// What a loader uses and closes. The finalizer holds it, so it must not refer
 /// to the loader.
 final class _Resources {
-  _Resources(this.store, this._closeStore, this._source);
+  _Resources(this.store, this._closeStore, this._source, this._responseType);
 
   final CacheStore store;
   final Future<void> Function()? _closeStore;
   final FileSource? _source;
+  final ResponseType _responseType;
   HttpFileSource? _ownSource;
   Future<void>? _closed;
   int _running = 0;
   Completer<void>? _idle;
 
   FileSource get source =>
-      _source ?? (_ownSource ??= HttpFileSource(http.Client()));
+      _source ??
+      (_ownSource ??= HttpFileSource(
+        http.Client(),
+        responseType: _responseType,
+      ));
 
   Future<T> run<T>(Future<T> Function() action) async {
     if (_closed != null) {

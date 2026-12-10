@@ -170,7 +170,13 @@ A loader fetches files from a `FileSource`, which takes a key and returns the fi
 
 `HttpFileSource` sends a GET request for the URL of the key. It takes the file name from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. A file name is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`. With `useCacheHeaders: true`, it takes the expiry from the [caching headers](#expiry).
 
-By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText`.
+By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText` to the loader's constructor, or to the `HttpFileSource` that you pass as `source`:
+
+```dart
+final loader = EncryptFileLoader(responseType: ResponseType.bodyText);
+```
+
+A constructor given both `source` and `responseType` throws an `ArgumentError`.
 
 To use your own `Client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests, pass it to an `HttpFileSource`. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
 
@@ -240,7 +246,7 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 * Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
 * The methods of a closed loader throw a `StateError`.
 * The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`. The default source reads it as a URL.
-* `responseType` is now an argument of `HttpFileSource` instead of `loadAndDecrypt` and `load`: pass `source: HttpFileSource(client, responseType: ResponseType.bodyText)` to the constructor.
+* `responseType` is now an argument of the loader's constructor, or of `HttpFileSource`, instead of `loadAndDecrypt` and `load`. Use a loader for each response type.
 * `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing.
 * `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` are now one `LoaderFetchError`, which holds the exception that the source threw: an `HttpStatusException`, a `FetchConnectionException` or a `FormatException` from an `HttpFileSource`. Switches over `LoaderResult` that list every class must change.
 * `LoadResult` is now a sealed class instead of an enum: `LoadResult.cached` is `LoadCached`, `LoadResult.load` is `LoadDownloaded`, and the failures are `LoadFailed`, which holds the exception.

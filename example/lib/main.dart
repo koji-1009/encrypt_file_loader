@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -33,24 +32,18 @@ class MyHomePage extends StatefulWidget {
 }
 
 class _MyHomePageState extends State<MyHomePage> {
-  final _client = http.Client();
-  late final _loader = EncryptFileLoader(source: HttpFileSource(_client));
+  final _loader = EncryptFileLoader();
   // aes_cbc.json holds its bytes as a JSON array.
-  late final _bodyTextLoader = EncryptFileLoader(
-    source: HttpFileSource(_client, responseType: ResponseType.bodyText),
+  final _bodyTextLoader = EncryptFileLoader(
+    responseType: ResponseType.bodyText,
   );
   String _result = 'no loaded data';
 
   @override
   void dispose() {
-    unawaited(_close());
+    unawaited(_loader.close());
+    unawaited(_bodyTextLoader.close());
     super.dispose();
-  }
-
-  Future<void> _close() async {
-    await _loader.close();
-    await _bodyTextLoader.close();
-    _client.close();
   }
 
   @override

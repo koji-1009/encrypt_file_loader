@@ -404,12 +404,11 @@ void main() {
     );
   });
 
-  test('loadAndDecrypt decrypts AES-CBC', () async {
-    final client = http.Client();
-    addTearDown(client.close);
+  test('loadAndDecrypt decrypts AES-CBC, read by the responseType of the '
+      'loader', () async {
     final bodyText = EncryptFileLoader.withExecutor(
       executor,
-      source: HttpFileSource(client, responseType: ResponseType.bodyText),
+      responseType: ResponseType.bodyText,
     );
     addTearDown(bodyText.close);
     final key = await AesCbcSecretKey.importRawKey(_aesCbcKey);
@@ -777,6 +776,32 @@ void main() {
 
     expect(await _busyTimeout(plain), 5000);
     expect(await _busyTimeout(configured), 1234);
+  });
+
+  test('a responseType given with a source is an ArgumentError', () {
+    final source = _FakeSource((key) async => _file('data'));
+    const responseType = ResponseType.bodyText;
+
+    expect(
+      () => EncryptFileLoader(source: source, responseType: responseType),
+      throwsArgumentError,
+    );
+    expect(
+      () => EncryptFileLoader.withExecutor(
+        executor,
+        source: source,
+        responseType: responseType,
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => EncryptFileLoader.withStore(
+        _MemoryStore(),
+        source: source,
+        responseType: responseType,
+      ),
+      throwsArgumentError,
+    );
   });
 
   test('the name must consist of letters, digits and underscores', () async {
