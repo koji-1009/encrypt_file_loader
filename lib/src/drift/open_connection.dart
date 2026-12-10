@@ -31,9 +31,20 @@ final class DatabaseLocation {
   final QueryExecutor Function() open;
 }
 
-Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
+typedef Connect = QueryExecutor Function({
+  required String name,
+  DriftWebOptions? web,
+  DriftNativeOptions? native,
+});
+
+/// Tests pass their own [isWeb] and [connect].
+Future<DatabaseLocation> locateDatabase(
+  DatabaseConfig config, {
+  bool isWeb = kIsWeb,
+  Connect connect = driftDatabase,
+}) async {
   final name = config.name;
-  if (kIsWeb) {
+  if (isWeb) {
     final web = DriftWebOptions(
       sqlite3Wasm: config.sqlite3Wasm,
       driftWorker: config.driftWorker,
@@ -41,7 +52,7 @@ Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
     return DatabaseLocation(
       key: name,
       settings: (config.sqlite3Wasm, config.driftWorker),
-      open: () => driftDatabase(name: name, web: web),
+      open: () => connect(name: name, web: web),
     );
   }
 
@@ -52,7 +63,7 @@ Future<DatabaseLocation> locateDatabase(DatabaseConfig config) async {
   return DatabaseLocation(
     key: path,
     settings: null,
-    open: () => driftDatabase(
+    open: () => connect(
       name: name,
       native: DriftNativeOptions(
         databasePath: () async => path,

@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:drift/drift.dart'
     show OpeningDetails, QueryExecutor, QueryExecutorUser, driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:drift_flutter/drift_flutter.dart'
+    show DriftNativeOptions, DriftWebOptions;
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
 import 'package:encrypt_file_loader/src/drift/open_connection.dart'
     show locateDatabase;
@@ -195,5 +198,40 @@ void main() {
     await connection.ensureOpen(_NoMigration());
     final rows = await connection.runSelect('PRAGMA busy_timeout;', const []);
     expect(rows.single['timeout'], 5000);
+  });
+
+  test('on the web, the database is the name in the browser storage, opened '
+      'with the given sqlite3Wasm and driftWorker', () async {
+    final sqlite3Wasm = Uri.parse('assets/sqlite3.wasm');
+    final driftWorker = Uri.parse('assets/drift_worker.js');
+    final connected =
+        <({String name, DriftWebOptions? web, DriftNativeOptions? native})>[];
+    final executor = NativeDatabase.memory();
+    addTearDown(executor.close);
+
+    final location = await locateDatabase(
+      (
+        name: 'web_cache',
+        databaseDirectory: () => fail('The web has no database directory'),
+        sqlite3Wasm: sqlite3Wasm,
+        driftWorker: driftWorker,
+      ),
+      isWeb: true,
+      connect: ({required name, web, native}) {
+        connected.add((name: name, web: web, native: native));
+        return executor;
+      },
+    );
+
+    expect(location.key, 'web_cache');
+    expect(location.settings, (sqlite3Wasm, driftWorker));
+    expect(connected, isEmpty);
+
+    expect(location.open(), same(executor));
+    final (:name, :web, :native) = connected.single;
+    expect(name, 'web_cache');
+    expect(web?.sqlite3Wasm, sqlite3Wasm);
+    expect(web?.driftWorker, driftWorker);
+    expect(native, isNull);
   });
 }

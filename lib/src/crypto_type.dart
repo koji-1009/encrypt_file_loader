@@ -7,7 +7,8 @@ sealed class CryptoType {}
 /// A file that isn't encrypted.
 @immutable
 class TypePlain implements CryptoType {
-  const TypePlain();
+  // Only const expressions create it, and they don't run the constructor.
+  const TypePlain(); // coverage:ignore-line
 }
 
 /// Decrypted with [AesCbcSecretKey.decryptBytes].
