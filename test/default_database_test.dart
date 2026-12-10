@@ -11,11 +11,8 @@ import 'package:encrypt_file_loader/src/drift/open_connection.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
-class _FakePathProvider extends PathProviderPlatform {
-  _FakePathProvider(this._temporaryPath);
-
-  final String _temporaryPath;
-
+class _FakePathProvider(final String _temporaryPath)
+    extends PathProviderPlatform {
   @override
   Future<String?> getTemporaryPath() async => _temporaryPath;
 }

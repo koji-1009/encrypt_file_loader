@@ -75,18 +75,12 @@ final class DatabaseLease {
   }
 }
 
-final class SharedDatabase {
-  SharedDatabase._({
-    required this.settings,
-    required this._open,
-    required this._closeUnopened,
-    required this._onUnused,
-  });
-
-  final Object? settings;
-  final Future<Database> Function() _open;
-  final Future<void> Function() _closeUnopened;
-  final void Function(Future<void> closing) _onUnused;
+final class SharedDatabase._({
+  required final Object? settings,
+  required final Future<Database> Function() _open,
+  required final Future<void> Function() _closeUnopened,
+  required final void Function(Future<void> closing) _onUnused,
+}) {
   int _claims = 0;
   Future<Database>? _database;
 

@@ -38,25 +38,15 @@ abstract interface class CacheStore {
 
 /// A file in a [CacheStore].
 @immutable
-final class CachedFile {
-  const CachedFile({
-    required this.bytes,
-    required this.filename,
-    required this.group,
-    required this.updated,
-    required this.expiresAt,
-  });
-
+final class const CachedFile({
   /// The file, encrypted as the source holds it.
-  final Uint8List bytes;
-
-  final String? filename;
-
-  final String group;
+  required final Uint8List bytes,
+  required final String? filename,
+  required final String group,
 
   /// When the file was cached.
-  final DateTime updated;
+  required final DateTime updated,
 
   /// When the file expires, or `null` if it never expires.
-  final DateTime? expiresAt;
-}
+  required final DateTime? expiresAt,
+});

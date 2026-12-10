@@ -7,13 +7,8 @@ import 'package:flutter/foundation.dart' show immutable;
 ///
 /// Sources with equal [source]s and the same [maxAge] are equal.
 @immutable
-final class MaxAgeSource implements FileSource {
-  const MaxAgeSource(this.source, this.maxAge);
-
-  final FileSource source;
-
-  final Duration maxAge;
-
+final class const MaxAgeSource(final FileSource source, final Duration maxAge)
+    implements FileSource {
   @override
   Future<SourceFile> fetch(String key) async {
     final file = await source.fetch(key);

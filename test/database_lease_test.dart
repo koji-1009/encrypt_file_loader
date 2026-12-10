@@ -333,11 +333,7 @@ class _UseCounter extends QueryInterceptor {
   }
 }
 
-class _BlockingClose extends QueryInterceptor {
-  _BlockingClose(this._gate);
-
-  final Future<void> _gate;
-
+class _BlockingClose(final Future<void> _gate) extends QueryInterceptor {
   @override
   Future<void> close(QueryExecutor inner) async {
     await _gate;

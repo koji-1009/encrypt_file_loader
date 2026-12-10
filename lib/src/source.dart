@@ -24,15 +24,12 @@ abstract interface class FileSource {
 }
 
 /// A file that a [FileSource] got.
-final class SourceFile {
-  const SourceFile({required this.bytes, this.filename, this.expiresAt});
-
+final class const SourceFile({
   /// The file, encrypted as the source holds it.
-  final Uint8List bytes;
-
-  final String? filename;
+  required final Uint8List bytes,
+  final String? filename,
 
   /// When the cached file expires, after which the loader fetches it again,
   /// or `null` if it never expires. [MaxAgeSource] sets it for any source.
-  final DateTime? expiresAt;
-}
+  final DateTime? expiresAt,
+});
