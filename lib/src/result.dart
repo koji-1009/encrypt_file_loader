@@ -32,8 +32,9 @@ class LoaderFailed implements LoaderResult {
 /// No response was received, for example because the server could not be
 /// reached: the fetcher threw a [FetchConnectionException].
 ///
-/// [HttpFileFetcher] throws it for every `ClientException` and `IOException`
-/// of its client, which on the web include a blocked cross-origin request.
+/// [HttpFileFetcher] throws it for every `ClientException`, `IOException` and
+/// `TimeoutException` of its client, which on the web include a blocked
+/// cross-origin request.
 @immutable
 class LoaderConnectionError implements LoaderResult {
   const LoaderConnectionError();

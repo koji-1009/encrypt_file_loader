@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
@@ -32,11 +33,12 @@ void main() {
     ]);
   });
 
-  test('a ClientException or IOException of the client is a '
-      'FetchConnectionException', () async {
+  test('a ClientException, IOException or TimeoutException of the client is '
+      'a FetchConnectionException', () async {
     final exceptions = <Exception>[
       http.ClientException('failed', url),
       const HandshakeException('handshake failed'),
+      TimeoutException('timed out'),
     ];
     for (final exception in exceptions) {
       final fetcher = HttpFileFetcher(

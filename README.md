@@ -150,7 +150,7 @@ await loader.close();
 client.close();
 ```
 
-`HttpFileFetcher` throws a `FetchConnectionException` for every `ClientException`, which package:http throws when it fails to communicate with the server, and for every `IOException`, such as a `HandshakeException`.
+`HttpFileFetcher` throws a `FetchConnectionException` for every `ClientException`, which package:http throws when it fails to communicate with the server, for every `IOException`, such as a `HandshakeException`, and for every `TimeoutException`.
 
 To use another HTTP client, implement `FileFetcher`. `get` returns the response whatever its status code, and throws a `FetchConnectionException` when no response was received. The loader returns a `FormatException` as a `LoaderFormatError` and any other exception as a `LoaderUrlError`, and it rethrows errors. For example, with [dio](https://pub.dev/packages/dio):
 

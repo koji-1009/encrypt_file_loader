@@ -1,3 +1,4 @@
+import 'dart:async' show TimeoutException;
 import 'dart:io' show IOException;
 
 import 'package:encrypt_file_loader/src/fetcher.dart';
@@ -7,9 +8,10 @@ import 'package:http/http.dart' as http;
 /// A [FileFetcher] that sends requests with a `Client` of package:http.
 ///
 /// It throws a [FetchConnectionException] for a `ClientException`, which
-/// package:http throws for a failure to communicate with the server, and for
-/// an [IOException], such as a `HandshakeException` that `IOClient` doesn't
-/// wrap in a `ClientException`.
+/// package:http throws for a failure to communicate with the server, for an
+/// [IOException], such as a `HandshakeException` that `IOClient` doesn't wrap
+/// in a `ClientException`, and for a [TimeoutException], which a client that
+/// adds timeouts may throw.
 ///
 /// Fetchers of the same [client] are equal, so loaders count them as the same
 /// fetcher when they share downloads.
@@ -29,6 +31,8 @@ final class HttpFileFetcher implements FileFetcher {
     } on http.ClientException catch (error) {
       throw FetchConnectionException(error);
     } on IOException catch (error) {
+      throw FetchConnectionException(error);
+    } on TimeoutException catch (error) {
       throw FetchConnectionException(error);
     }
     return FetchResponse(
