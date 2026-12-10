@@ -339,6 +339,84 @@ void main() {
     );
   });
 
+  test('loadAndDecrypt decrypts AES-CTR, AES-GCM, with or without a separate '
+      'authTag, and RSA-OAEP', () async {
+    final plain = utf8.encode('hello world');
+    final ctrKey = await AesCtrSecretKey.generateKey(128);
+    final counter = List<int>.generate(16, (i) => i);
+    final gcmKey = await AesGcmSecretKey.generateKey(128);
+    final gcmIv = Uint8List.fromList(List<int>.generate(12, (i) => i));
+    final additionalData = utf8.encode('additional data');
+    final sealed = await gcmKey.encryptBytes(
+      plain,
+      gcmIv,
+      additionalData: additionalData,
+      tagLength: 96,
+    );
+    final tagStart = sealed.length - 12;
+    final rsa = await RsaOaepPrivateKey.generateKey(
+      2048,
+      BigInt.from(65537),
+      Hash.sha256,
+    );
+    final label = utf8.encode('label');
+
+    final files = <String, (CryptoType, List<int>)>{
+      'aes_ctr': (
+        TypeAesCtr(key: ctrKey, counter: counter, length: 64),
+        await ctrKey.encryptBytes(plain, counter, 64),
+      ),
+      'aes_gcm': (
+        TypeAesGcm(
+          key: gcmKey,
+          iv: gcmIv,
+          additionalData: additionalData,
+          tagLength: 96,
+        ),
+        sealed,
+      ),
+      'aes_gcm_auth_tag': (
+        TypeAesGcm(
+          key: gcmKey,
+          iv: gcmIv,
+          authTag: sealed.sublist(tagStart),
+          additionalData: additionalData,
+          tagLength: 96,
+        ),
+        sealed.sublist(0, tagStart),
+      ),
+      'rsa_oaep': (
+        TypeRsaOaep(key: rsa.privateKey, label: label),
+        await rsa.publicKey.encryptBytes(plain, label: label),
+      ),
+    };
+    final mocked = EncryptFileLoader.withExecutor(
+      executor,
+      fetcher: _FakeFetcher(
+        (url) async => FetchResponse(
+          statusCode: 200,
+          bodyBytes: Uint8List.fromList(files[url.pathSegments.single]!.$2),
+        ),
+      ),
+    );
+    addTearDown(mocked.close);
+
+    for (final MapEntry(key: name, value: (type, _)) in files.entries) {
+      expect(
+        await mocked.loadAndDecrypt(
+          url: 'https://example.com/$name',
+          type: type,
+        ),
+        isA<LoaderSuccess>().having(
+          (result) => utf8.decode(result.data),
+          'text',
+          'hello world',
+        ),
+        reason: name,
+      );
+    }
+  });
+
   test('a bodyText response that is not an array of bytes is a '
       'LoaderFormatError', () async {
     final bodies = {

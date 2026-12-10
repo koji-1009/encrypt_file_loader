@@ -4,6 +4,10 @@ part 'filename.g.dart';
 
 const setBusyTimeout = 'PRAGMA busy_timeout = 5000;';
 
+// drift_dev reads this table from the source. At run time, drift uses the
+// generated $CachesTable, which overrides the columns and has its own
+// $primaryKey, so this code never runs.
+// coverage:ignore-start
 class Caches extends Table {
   TextColumn get url => text()();
   TextColumn get group => text()();
@@ -14,6 +18,7 @@ class Caches extends Table {
   @override
   Set<Column> get primaryKey => {url};
 }
+// coverage:ignore-end
 
 @DriftDatabase(tables: [Caches])
 class Database extends _$Database {

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
+    show ApplyInterceptor, QueryExecutor, QueryExecutorUser, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
 import 'package:encrypt_file_loader/src/drift/open_connection.dart';
@@ -87,6 +87,31 @@ void main() {
     await lease.release();
 
     expect(located, 0);
+  });
+
+  test('a lease whose runs never use the database opens and closes nothing '
+      'on release', () async {
+    var opened = 0;
+    final named = DatabaseLease.named(
+      _uniqueConfig(),
+      locate: _locate(() {
+        opened++;
+        return NativeDatabase.memory();
+      }),
+    );
+    final counter = _UseCounter();
+    final executor = NativeDatabase.memory().interceptWith(counter);
+    addTearDown(executor.close);
+    final onExecutor = DatabaseLease.executor(executor);
+
+    for (final lease in [named, onExecutor]) {
+      await lease.run((shared) async {});
+      await lease.release();
+    }
+
+    expect(opened, 0);
+    expect(counter.openCount, 0);
+    expect(counter.closeCount, 0);
   });
 
   test('leases with different keys get different databases', () async {
@@ -320,6 +345,23 @@ void main() {
 
 class _CloseCounter extends QueryInterceptor {
   int closeCount = 0;
+
+  @override
+  Future<void> close(QueryExecutor inner) {
+    closeCount++;
+    return inner.close();
+  }
+}
+
+class _UseCounter extends QueryInterceptor {
+  int openCount = 0;
+  int closeCount = 0;
+
+  @override
+  Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {
+    openCount++;
+    return executor.ensureOpen(user);
+  }
 
   @override
   Future<void> close(QueryExecutor inner) {
