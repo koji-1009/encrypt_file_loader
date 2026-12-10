@@ -214,7 +214,7 @@ void main() {
     var released = false;
     final release = lease.release().then((_) => released = true);
     await expectLater(lease.run((shared) => shared.database), throwsStateError);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await pumpEventQueue();
     expect(released, isFalse);
 
     gate.complete();
@@ -250,7 +250,7 @@ void main() {
       ),
     );
     final secondDatabase = second.run((shared) => shared.database);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await pumpEventQueue();
     expect(secondOpened, isFalse);
     expect(runningCloseCount, 1);
 
