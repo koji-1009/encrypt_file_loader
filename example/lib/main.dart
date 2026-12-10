@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -32,13 +33,24 @@ class MyHomePage extends StatefulWidget {
 }
 
 class _MyHomePageState extends State<MyHomePage> {
-  final _loader = EncryptFileLoader();
+  final _client = http.Client();
+  late final _loader = EncryptFileLoader(source: HttpFileSource(_client));
+  // aes_cbc.json holds its bytes as a JSON array.
+  late final _bodyTextLoader = EncryptFileLoader(
+    source: HttpFileSource(_client, responseType: ResponseType.bodyText),
+  );
   String _result = 'no loaded data';
 
   @override
   void dispose() {
-    unawaited(_loader.close());
+    unawaited(_close());
     super.dispose();
+  }
+
+  Future<void> _close() async {
+    await _loader.close();
+    await _bodyTextLoader.close();
+    _client.close();
   }
 
   @override
@@ -53,9 +65,8 @@ class _MyHomePageState extends State<MyHomePage> {
             ElevatedButton(
               onPressed: () async {
                 final value = await _loader.loadAndDecrypt(
-                  url: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/plain.json',
+                  key: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/plain.json',
                   type: const TypePlain(),
-                  responseType: ResponseType.bodyBytes,
                 );
 
                 setState(() {
@@ -106,10 +117,9 @@ class _MyHomePageState extends State<MyHomePage> {
                   222,
                 ]);
 
-                final value = await _loader.loadAndDecrypt(
-                  url: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/aes_cbc.json',
+                final value = await _bodyTextLoader.loadAndDecrypt(
+                  key: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/aes_cbc.json',
                   type: TypeAesCbc(key: key, iv: iv),
-                  responseType: ResponseType.bodyText,
                 );
 
                 setState(() {

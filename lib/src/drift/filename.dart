@@ -14,6 +14,7 @@ class Caches extends Table {
   BlobColumn get bytes => blob()();
   TextColumn get filename => text().nullable()();
   DateTimeColumn get updated => dateTime()();
+  DateTimeColumn get expiresAt => dateTime().nullable()();
 
   @override
   Set<Column> get primaryKey => {url};
@@ -25,13 +26,20 @@ class Database extends _$Database {
   Database(super.e);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await _waitForLocks();
       await migrator.createAll();
+    },
+    onUpgrade: (migrator, from, to) async {
+      await _waitForLocks();
+      // Version 2 added expires_at. Every version since 1 only adds to it.
+      if (from < 2) {
+        await migrator.addColumn(caches, caches.expiresAt);
+      }
     },
     beforeOpen: (_) => _waitForLocks(),
   );
@@ -59,4 +67,8 @@ class Database extends _$Database {
   Future<int> deleteOldFiles(DateTime base) => (delete(
     caches,
   )..where((tbl) => tbl.updated.isSmallerOrEqualValue(base))).go();
+
+  Future<int> deleteExpired(DateTime now) => (delete(
+    caches,
+  )..where((tbl) => tbl.expiresAt.isSmallerOrEqualValue(now))).go();
 }

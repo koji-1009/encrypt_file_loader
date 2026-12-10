@@ -66,13 +66,13 @@ void main() {
   test('the default database is in the temporary directory, and keeps its '
       'data after closing', () async {
     final loader = EncryptFileLoader();
-    expect(await loader.load(url: url('plain.json')), LoadResult.load);
+    expect(await loader.load(key: url('plain.json')), isA<LoadDownloaded>());
     await loader.close();
 
     expect(databaseFile(temporary, 'encrypt_file_loader').existsSync(), isTrue);
 
     final reopened = EncryptFileLoader();
-    expect(await reopened.load(url: url('plain.json')), LoadResult.cached);
+    expect(await reopened.load(key: url('plain.json')), isA<LoadCached>());
     await reopened.close();
   });
 
@@ -112,9 +112,9 @@ void main() {
       name: 'shared_cache',
       databaseDirectory: () async => Directory(link.path),
     );
-    expect(await first.load(url: url('plain.json')), LoadResult.load);
-    expect(await second.load(url: url('plain.json')), LoadResult.cached);
-    expect(await linked.load(url: url('plain.json')), LoadResult.cached);
+    expect(await first.load(key: url('plain.json')), isA<LoadDownloaded>());
+    expect(await second.load(key: url('plain.json')), isA<LoadCached>());
+    expect(await linked.load(key: url('plain.json')), isA<LoadCached>());
     await first.close();
     await second.close();
     await linked.close();
@@ -133,8 +133,8 @@ void main() {
       name: 'cache',
       databaseDirectory: () async => secondDirectory,
     );
-    expect(await first.load(url: url('plain.json')), LoadResult.load);
-    expect(await second.load(url: url('plain.json')), LoadResult.load);
+    expect(await first.load(key: url('plain.json')), isA<LoadDownloaded>());
+    expect(await second.load(key: url('plain.json')), isA<LoadDownloaded>());
     await first.close();
     await second.close();
 
@@ -153,8 +153,8 @@ void main() {
 
     final first = EncryptFileLoader();
     final second = EncryptFileLoader();
-    await first.load(url: url('plain.json'));
-    expect(await second.load(url: url('plain.json')), LoadResult.cached);
+    await first.load(key: url('plain.json'));
+    expect(await second.load(key: url('plain.json')), isA<LoadCached>());
     await first.close();
     await second.close();
 

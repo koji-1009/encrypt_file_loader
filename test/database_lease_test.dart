@@ -5,6 +5,7 @@ import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryExecutorUser, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:encrypt_file_loader/src/drift/database_lease.dart';
+import 'package:encrypt_file_loader/src/drift/filename.dart';
 import 'package:encrypt_file_loader/src/drift/open_connection.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,6 +28,9 @@ Future<DatabaseLocation> Function(DatabaseConfig) _locate(
         DatabaseLocation(key: config.name, settings: settings, open: open);
 
 final _memory = _locate(NativeDatabase.memory);
+
+Future<Database> _database(DatabaseLease lease) async =>
+    (await lease.shared).database;
 
 Future<void> _releaseQuietly(DatabaseLease lease) async {
   try {
@@ -68,8 +72,8 @@ void main() {
     final second = track(DatabaseLease.named(config, locate: countingLocate));
     expect(located, 0);
 
-    final database = await first.run((shared) => shared.database);
-    expect(await second.run((shared) => shared.database), same(database));
+    final database = await _database(first);
+    expect(await _database(second), same(database));
     expect(located, 2);
     expect(opened, 1);
   });
@@ -89,8 +93,8 @@ void main() {
     expect(located, 0);
   });
 
-  test('a lease whose runs never use the database opens and closes nothing '
-      'on release', () async {
+  test('a lease that claims the database without using it opens and closes '
+      'nothing on release', () async {
     var opened = 0;
     final named = DatabaseLease.named(
       _uniqueConfig(),
@@ -105,7 +109,7 @@ void main() {
     final onExecutor = DatabaseLease.executor(executor);
 
     for (final lease in [named, onExecutor]) {
-      await lease.run((shared) async {});
+      await lease.shared;
       await lease.release();
     }
 
@@ -118,10 +122,7 @@ void main() {
     final first = track(DatabaseLease.named(_uniqueConfig(), locate: _memory));
     final second = track(DatabaseLease.named(_uniqueConfig(), locate: _memory));
 
-    expect(
-      await first.run((shared) => shared.database),
-      isNot(same(await second.run((shared) => shared.database))),
-    );
+    expect(await _database(first), isNot(same(await _database(second))));
   });
 
   test('different settings for a key in use are a StateError', () async {
@@ -132,7 +133,7 @@ void main() {
         locate: _locate(NativeDatabase.memory, settings: 'a'),
       ),
     );
-    await first.run((shared) => shared.database);
+    await _database(first);
 
     final second = track(
       DatabaseLease.named(
@@ -140,10 +141,7 @@ void main() {
         locate: _locate(NativeDatabase.memory, settings: 'b'),
       ),
     );
-    await expectLater(
-      second.run((shared) => shared.database),
-      throwsStateError,
-    );
+    await expectLater(second.shared, throwsStateError);
 
     final third = track(
       DatabaseLease.named(
@@ -151,13 +149,10 @@ void main() {
         locate: _locate(NativeDatabase.memory, settings: 'a'),
       ),
     );
-    expect(
-      await third.run((shared) => shared.database),
-      same(await first.run((shared) => shared.database)),
-    );
+    expect(await _database(third), same(await _database(first)));
   });
 
-  test('a claim that fails is made again on the next run', () async {
+  test('a claim that fails is made again on the next use', () async {
     var attempts = 0;
     final lease = track(
       DatabaseLease.named(
@@ -172,11 +167,8 @@ void main() {
       ),
     );
 
-    await expectLater(
-      lease.run((shared) => shared.database),
-      throwsA(isA<FileSystemException>()),
-    );
-    await lease.run((shared) => shared.database);
+    await expectLater(lease.shared, throwsA(isA<FileSystemException>()));
+    await _database(lease);
     expect(attempts, 2);
   });
 
@@ -212,40 +204,15 @@ void main() {
 
     final first = track(DatabaseLease.named(config, locate: locate));
     final second = track(DatabaseLease.named(config, locate: locate));
-    await first.run((shared) async => (await shared.database).getFile('url'));
-    await second.run((shared) => shared.database);
+    await (await _database(first)).getFile('url');
+    await _database(second);
 
     await first.release();
     expect(counter.closeCount, 0);
-    expect(
-      await second.run(
-        (shared) async => (await shared.database).getFile('url'),
-      ),
-      isNull,
-    );
+    expect(await (await _database(second)).getFile('url'), isNull);
 
     await second.release();
     expect(counter.closeCount, 1);
-  });
-
-  test('release waits for the runs that have started', () async {
-    final lease = track(DatabaseLease.named(_uniqueConfig(), locate: _memory));
-    final gate = Completer<void>();
-    final run = lease.run((shared) async {
-      await gate.future;
-      return (await shared.database).getFile('url');
-    });
-
-    var released = false;
-    final release = lease.release().then((_) => released = true);
-    await expectLater(lease.run((shared) => shared.database), throwsStateError);
-    await pumpEventQueue();
-    expect(released, isFalse);
-
-    gate.complete();
-    expect(await run, isNull);
-    await release;
-    expect(released, isTrue);
   });
 
   test('a new lease waits for the previous close of its key', () async {
@@ -261,7 +228,7 @@ void main() {
         ),
       ),
     );
-    await first.run((shared) async => (await shared.database).getFile('url'));
+    await (await _database(first)).getFile('url');
     final closing = first.release();
 
     var secondOpened = false;
@@ -274,7 +241,7 @@ void main() {
         }),
       ),
     );
-    final secondDatabase = second.run((shared) => shared.database);
+    final secondDatabase = _database(second);
     await pumpEventQueue();
     expect(secondOpened, isFalse);
     expect(runningCloseCount, 1);
@@ -287,14 +254,15 @@ void main() {
     expect(runningCloseCount, 0);
   });
 
-  test('release is idempotent, and runs fail after it', () async {
+  test('release is idempotent, and the database cannot be claimed after '
+      'it', () async {
     final lease = track(DatabaseLease.named(_uniqueConfig(), locate: _memory));
 
     final release = lease.release();
     expect(lease.release(), same(release));
     await release;
 
-    await expectLater(lease.run((shared) => shared.database), throwsStateError);
+    expect(() => lease.shared, throwsStateError);
   });
 
   test('a failed close does not block opening the key again', () async {
@@ -307,16 +275,11 @@ void main() {
         ),
       ),
     );
-    await first.run((shared) async => (await shared.database).getFile('url'));
+    await (await _database(first)).getFile('url');
     await expectLater(first.release(), throwsStateError);
 
     final second = track(DatabaseLease.named(config, locate: _memory));
-    expect(
-      await second.run(
-        (shared) async => (await shared.database).getFile('url'),
-      ),
-      isNull,
-    );
+    expect(await (await _database(second)).getFile('url'), isNull);
   });
 
   test('leases on one executor share its database, and leave it '
@@ -327,15 +290,15 @@ void main() {
     final first = DatabaseLease.executor(executor);
     final second = DatabaseLease.executor(executor);
 
-    final database = await first.run((shared) => shared.database);
-    expect(await second.run((shared) => shared.database), same(database));
+    final database = await _database(first);
+    expect(await _database(second), same(database));
 
     await first.release();
     await second.release();
     expect(counter.closeCount, 0);
 
     final third = DatabaseLease.executor(executor);
-    final reopened = await third.run((shared) => shared.database);
+    final reopened = await _database(third);
     expect(reopened, isNot(same(database)));
     expect(await reopened.getFile('url'), isNull);
     await third.release();

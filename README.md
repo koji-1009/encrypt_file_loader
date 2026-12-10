@@ -11,7 +11,7 @@ final loader = EncryptFileLoader();
 
 final key = await AesCbcSecretKey.importRawKey(rawKey);
 final result = await loader.loadAndDecrypt(
-  url: 'https://example.com/file.bin',
+  key: 'https://example.com/file.bin',
   type: TypeAesCbc(key: key, iv: iv),
 );
 if (result case LoaderSuccess(:final data, :final filename)) {
@@ -22,7 +22,7 @@ if (result case LoaderSuccess(:final data, :final filename)) {
 await loader.close();
 ```
 
-The first call for a URL downloads the file and caches it without decrypting it, and every call decrypts the cached file. The package exports webcrypto, so its key classes need no other import.
+The first call for a key fetches the file from the loader's [source](#using-your-own-source), by default the URL of the key over HTTP, and caches it without decrypting it. Every call decrypts the cached file, and the file is fetched again once it has [expired](#expiry). The package exports webcrypto, so its key classes need no other import.
 
 ## Encryption
 
@@ -36,31 +36,53 @@ The first call for a URL downloads the file and caches it without decrypting it,
 | `TypeAesGcm(key:, iv:, authTag:, additionalData:, tagLength:)` | `AesGcmSecretKey.decryptBytes`, after `authTag`, if given, is appended to the file |
 | `TypeRsaOaep(key:, label:)`                                    | `RsaOaepPrivateKey.decryptBytes`                                                   |
 
-By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText`.
-
 ## Results
 
 `loadAndDecrypt` returns one of these results:
 
-| Result                  | Meaning                                                                                                                                                                                                                |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LoaderSuccess`         | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                                                                                   |
-| `LoaderDecryptError`    | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`.                                                              |
-| `LoaderFailed`          | The server responded with a status other than 200.                                                                                                                                                                     |
-| `LoaderConnectionError` | The [fetcher](#using-your-own-http-client) received no response, for example because the server couldn't be reached, and threw a `FetchConnectionException`. On the web, this includes a blocked cross-origin request. |
-| `LoaderUrlError`        | The fetcher threw an exception other than a `FetchConnectionException` or a `FormatException`.                                                                                                                         |
-| `LoaderFormatError`     | A `FormatException`, for example because a response read with `ResponseType.bodyText` isn't a JSON array of integers from 0 to 255.                                                                                    |
-| `LoaderEmpty`           | The file was loaded, but it was deleted from the cache before it was read.                                                                                                                                             |
+| Result               | Meaning                                                                                                                                                   |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LoaderSuccess`      | The file was loaded and decrypted. It holds the decrypted `data` and the `filename`.                                                                      |
+| `LoaderDecryptError` | The file was loaded, but it couldn't be decrypted, for example because the key is wrong. It holds the `error` that decrypting threw and its `stackTrace`. |
+| `LoaderFetchError`   | The file wasn't cached, and the source couldn't fetch it. It holds the `error` that the source threw and its `stackTrace`.                                |
+| `LoaderEmpty`        | The file was loaded, but it was deleted from the cache before it was read.                                                                                |
 
-Only files that were downloaded are cached, so the next call for a URL whose download failed downloads it again.
+The `error` of a `LoaderFetchError` from the default source, an `HttpFileSource`, is one of these exceptions:
+
+| `error`                    | Meaning                                                                                                                                                                             |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HttpStatusException`      | The server responded with a status other than 200. It holds the `statusCode` and the `url`.                                                                                         |
+| `FetchConnectionException` | No response was received, for example because the server couldn't be reached. It holds the `cause` that the client threw. On the web, this includes a blocked cross-origin request. |
+| `FormatException`          | The key isn't a URL, or a response read with `ResponseType.bodyText` isn't a JSON array of integers from 0 to 255.                                                                  |
+
+Only files that were fetched are cached, so the next call for a key whose fetch failed fetches it again.
+
+## Expiry
+
+A source gives each file the time it expires, or none. Once a file has expired, `load` and `loadAndDecrypt` fetch it again, and `getData` returns `null` for it. A file that the source gives no expiry never expires.
+
+An `HttpFileSource` takes the expiry from the response:
+
+* `Cache-Control: no-store` or `no-cache` makes the file expire at once: it is decrypted, and the next call fetches it again.
+* Otherwise, `Cache-Control: max-age`, less the `Age` of the response, gives the time the file is fresh.
+* Otherwise, `Expires` gives the time it expires. An `Expires` that isn't a valid HTTP date makes the file expire at once.
+* Without these headers, the file never expires.
+
+To give every file the same lifetime, whatever its source says, wrap the source in a `MaxAgeSource`:
+
+```dart
+final client = http.Client();
+final loader = EncryptFileLoader(
+  source: MaxAgeSource(HttpFileSource(client), const Duration(days: 7)),
+);
+```
 
 ## Managing the cache
 
-* `load` downloads and caches a file without decrypting it. It returns `LoadResult.cached` if the file was cached already, `LoadResult.load` if it was downloaded, and otherwise the failure that matches one of the results above.
-* `getData` decrypts a cached file, or returns `null` if the file isn't cached. Where `loadAndDecrypt` returns a `LoaderDecryptError`, `getData` throws the error.
-* The file name comes from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. It is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`.
-* Each file is stored with the `group` of the call that downloaded it, `'no_group'` by default. `deleteGroup` deletes the files of a group, `deleteOldFiles` the files cached at or before a time, and `deleteAll` every file. Each returns how many files it deleted.
-* `vacuum` rebuilds the database file to take as little disk space as possible.
+* `load` fetches and caches a file without decrypting it. It returns `LoadCached` if the file was cached already and hadn't expired, `LoadDownloaded` if it was fetched, and `LoadFailed`, which holds the `error` and its `stackTrace`, if the source couldn't fetch it.
+* `getData` decrypts a cached file, or returns `null` if the file isn't cached or has expired. Where `loadAndDecrypt` returns a `LoaderDecryptError`, `getData` throws the error.
+* Each file is stored with the `group` of the call that fetched it, `'no_group'` by default. `deleteGroup` deletes the files of a group, `deleteOldFiles` the files cached at or before a time, `deleteExpired` the files that have expired, and `deleteAll` every file. Each returns how many files it deleted.
+* `vacuum` rebuilds the database file to take as little disk space as possible. With [your own store](#using-your-own-store), it calls the store's `compact`.
 
 ## Lifecycle
 
@@ -135,24 +157,28 @@ final loader = EncryptFileLoader.withExecutor(executor);
 * Don't use the executor for another drift database: the loader creates its own table in it, and drift runs the migrations of a database only when its executor is opened.
 * When the loader opens the executor, it makes the executor wait up to 5 seconds for the locks of other connections to the same file, unless the executor already has a busy timeout. drift reads the schema version before that, so if other connections, such as one that `EncryptFileLoader()` opens, may lock the file, set the timeout in `setup`, as in the example above.
 
-## Using your own HTTP client
+## Using your own source
 
-A loader downloads files with a `FileFetcher`, which sends a GET request and returns the status code, the body and the `Content-Disposition` header of the response. Both constructors take one as `fetcher`. Without `fetcher`, the loader uses an `HttpFileFetcher` with a `Client` from [http](https://pub.dev/packages/http) that the loader creates, uses for all of its downloads, and closes in `close()`.
+A loader fetches files from a `FileSource`, which takes a key and returns the file's bytes, its name and when it expires. Every constructor takes one as `source`. Without `source`, the loader uses an `HttpFileSource` with a `Client` from [http](https://pub.dev/packages/http) that the loader creates, uses for all of its fetches, and closes in `close()`.
 
-To use your own `Client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests, pass it in an `HttpFileFetcher`. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
+`HttpFileSource` sends a GET request for the URL of the key. It takes the file name from the `Content-Disposition` header of the response, `filename*` before `filename`, or else from the last segment of the URL's path. A file name is only the part after the last `/` or `\`, and `null` if that is empty, `.` or `..`. It takes the expiry from the [caching headers](#expiry).
+
+By default, the response body is the file. If the server sends the file as a JSON array of its bytes, such as `[12, 0, 255]`, pass `responseType: ResponseType.bodyText`.
+
+To use your own `Client`, for example a client that adds headers or timeouts, or `MockClient` from `package:http/testing.dart` in tests, pass it to an `HttpFileSource`. Add [http](https://pub.dev/packages/http) to your own `pubspec.yaml` to create one.
 
 ```dart
 final client = http.Client();
-final loader = EncryptFileLoader(fetcher: HttpFileFetcher(client));
+final loader = EncryptFileLoader(source: HttpFileSource(client));
 
 // When no loader uses the client anymore:
 await loader.close();
 client.close();
 ```
 
-`HttpFileFetcher` throws a `FetchConnectionException` for every `ClientException`, which package:http throws when it fails to communicate with the server, for every `IOException`, such as a `HandshakeException`, and for every `TimeoutException`.
+`HttpFileSource` throws a `FetchConnectionException` for every `ClientException`, which package:http throws when it fails to communicate with the server, for every `IOException`, such as a `HandshakeException`, and for every `TimeoutException`.
 
-To use another HTTP client, implement `FileFetcher`. `get` returns the response whatever its status code, and throws a `FetchConnectionException` when no response was received. The loader returns a `FormatException` as a `LoaderFormatError` and any other exception as a `LoaderUrlError`, and it rethrows errors. For example, with [dio](https://pub.dev/packages/dio):
+To fetch files from anywhere else, such as another HTTP client or cloud storage, implement `FileSource`. `fetch` throws an `Exception` when it can't fetch the file, which the loader returns as a `LoaderFetchError` or `LoadFailed`; the loader rethrows errors. For example, with [dio](https://pub.dev/packages/dio):
 
 ```dart
 import 'dart:typed_data';
@@ -161,46 +187,42 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart' as dio;
 import 'package:encrypt_file_loader/encrypt_file_loader.dart';
 
-class DioFileFetcher implements FileFetcher {
-  const DioFileFetcher(this.client);
+class DioFileSource implements FileSource {
+  const DioFileSource(this.client);
 
   final dio.Dio client;
 
   @override
-  Future<FetchResponse> get(Uri url) async {
-    try {
-      final response = await client.getUri<Uint8List>(
-        url,
-        options: dio.Options(
-          responseType: dio.ResponseType.bytes,
-          validateStatus: (_) => true,
-        ),
-      );
-      return FetchResponse(
-        statusCode: response.statusCode!,
-        bodyBytes: response.data!,
-        contentDisposition: response.headers.value('content-disposition'),
-      );
-    } on dio.DioException catch (error) {
-      switch (error.type) {
-        case dio.DioExceptionType.connectionTimeout ||
-            dio.DioExceptionType.sendTimeout ||
-            dio.DioExceptionType.receiveTimeout ||
-            dio.DioExceptionType.connectionError:
-          throw FetchConnectionException(error);
-        default:
-          rethrow;
-      }
-    }
+  Future<SourceFile> fetch(String key) async {
+    // Throws a DioException for a status other than 2xx.
+    final response = await client.get<Uint8List>(
+      key,
+      options: dio.Options(responseType: dio.ResponseType.bytes),
+    );
+    return SourceFile(bytes: response.data!);
   }
 }
 
-final loader = EncryptFileLoader(fetcher: DioFileFetcher(dio.Dio()));
+final loader = EncryptFileLoader(source: DioFileSource(dio.Dio()));
 ```
 
-* The loader doesn't close the client of a fetcher: close it yourself when no loader uses it anymore.
-* The fetcher isn't part of the database settings, so loaders that share a database can use different fetchers.
-* Loads of the same URL that run at the same time, on loaders that share a database and use equal fetchers, share one download, which stores the file with the `responseType` and `group` of the call that started it. `HttpFileFetcher`s are equal when they use the same client. Each loader that you create without `fetcher` has its own client, so its loads share downloads only with each other.
+* The loader doesn't close the client of a source: close it yourself when no loader uses it anymore.
+* The source isn't part of the database settings, so loaders that share a database can use different sources.
+* Loads of the same key that run at the same time, on loaders that share a cache and use equal sources, share one fetch, which stores the file with the `group` of the call that started it. `HttpFileSource`s are equal when they use the same client and `responseType`, and `MaxAgeSource`s when their sources are equal and their `maxAge` is the same. Each loader that you create without `source` has its own client, so its loads share fetches only with each other.
+
+## Using your own store
+
+`EncryptFileLoader.withStore` caches files in a `CacheStore` that you implement, instead of a drift database:
+
+```dart
+final store = MyCacheStore();
+final loader = EncryptFileLoader.withStore(store);
+```
+
+* A store keeps `CachedFile`s by key: `get`, `put`, the `delete` methods and `compact`, which may do nothing.
+* The loader decides whether a file has expired, so a store only keeps `CachedFile.expiresAt`.
+* The loader doesn't close the store: close it, if it needs closing, after the loaders that use it are closed.
+* Loaders created with the same store object share fetches.
 
 ## Web
 
@@ -210,9 +232,15 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 
 * Call `close()` when a loader is no longer needed. Classes that implement `EncryptFileLoader` must add `close()`.
 * The methods of a closed loader throw a `StateError`.
-* `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing. Switches over `LoaderResult` that list every class must add it.
-* Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderConnectionError` now.
-* With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `LoaderFormatError`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits. Numbers such as `1.0` count as integers.
+* The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`. The default source reads it as a URL.
+* `responseType` is now an argument of `HttpFileSource` instead of `loadAndDecrypt` and `load`: pass `source: HttpFileSource(client, responseType: ResponseType.bodyText)` to the constructor.
+* `loadAndDecrypt` returns the new `LoaderDecryptError`, which holds the error and its stack trace, when the file can't be decrypted, instead of throwing.
+* `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError` are now one `LoaderFetchError`, which holds the exception that the source threw: an `HttpStatusException`, a `FetchConnectionException` or a `FormatException` from an `HttpFileSource`. Switches over `LoaderResult` that list every class must change.
+* `LoadResult` is now a sealed class instead of an enum: `LoadResult.cached` is `LoadCached`, `LoadResult.load` is `LoadDownloaded`, and the failures are `LoadFailed`, which holds the exception.
+* Failures that 5.x threw as a `ClientException` of package:http, which on the web is every failure to get a response, or as an `IOException`, such as a `HandshakeException`, are a `LoaderFetchError` with a `FetchConnectionException` now.
+* Files expire as the caching headers of their responses say, so a file whose response has `Cache-Control: max-age`, `no-cache` or `no-store`, or `Expires`, is fetched again once it has expired. 5.x kept every file until it was deleted. To keep files longer, wrap the source in a `MaxAgeSource`.
+* The database gets the column `expires_at` when a loader first opens it. Files cached by 5.x never expire.
+* With `ResponseType.bodyText`, a response that isn't a JSON array of integers from 0 to 255 is a `FormatException`. 5.x threw an error for other JSON values, and stored integers outside 0 to 255 cut to their lowest 8 bits. Numbers such as `1.0` count as integers.
 * The file name comes from the `Content-Disposition` header of the response when it gives one. 5.x looked the header up by a name that package:http doesn't use, so it always took the last segment of the URL's path: it threw a `StateError` when the path was empty, and gave an empty name when the path ended in `/`. Both now give `null`, as do the names `.` and `..`, and a file name is only the part after the last `/` or `\`.
 * On the web, the drift worker is now `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` must match sqlite3 3.x. Copy both files from `example/web`, or get them as the drift web documentation describes.
 * The cache that 4.x stored in IndexedDB on the web is no longer imported, so those files are downloaded again.
