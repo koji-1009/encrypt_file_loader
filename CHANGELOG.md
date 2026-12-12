@@ -13,6 +13,8 @@ See [Migrating from 5.x](https://github.com/koji-1009/encrypt_file_loader#migrat
 * Make `LoadResult` a sealed class: `LoadCached`, `LoadDownloaded` and `LoadFailed`.
 * Make the `CryptoType` subclasses `final`.
 * With `ResponseType.bodyText`, return a `FormatException` for a response that isn't a JSON array of integers from 0 to 255.
+* Return a `FormatException` for a key that isn't an `http` or `https` URL with a host, instead of throwing an `ArgumentError`. On the web, a URL without a scheme is still fetched.
+* Keep, in `deleteOldFiles`, the files cached in the same second as the time, which may have been cached after it.
 * On the web, use `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` of sqlite3 3.x. Stop importing the cache that 4.x stored in IndexedDB.
 * Stop using `sqlite3_flutter_libs`.
 

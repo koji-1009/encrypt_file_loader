@@ -39,6 +39,13 @@ void main() {
       {'cache-control': 'max-age=60', 'age': '100'}: 0,
       {'cache-control': 'max-age=60', 'age': 'soon'}: 60,
       {'cache-control': 'max-age=10, max-age=20'}: 10,
+      // RFC 9111 counts a greater or unrepresentable delta-seconds as 2^31.
+      {'cache-control': 'max-age=10000000000000'}: 2147483648,
+      {'cache-control': 'max-age=99999999999999999999'}: 2147483648,
+      {
+        'cache-control': 'max-age=99999999999999999999',
+        'age': '99999999999999999999',
+      }: 0,
     };
     for (final MapEntry(key: headers, value: seconds) in lifetimes.entries) {
       expect(

@@ -64,9 +64,12 @@ class Database extends _$Database {
   Future<int> deleteGroup(String group) =>
       (delete(caches)..where((tbl) => tbl.group.equals(group))).go();
 
+  /// drift stores [Caches.updated] to the second and compares [base] to the
+  /// second, so a file of the same second as [base] may have been cached after
+  /// it, and is kept.
   Future<int> deleteOldFiles(DateTime base) => (delete(
     caches,
-  )..where((tbl) => tbl.updated.isSmallerOrEqualValue(base))).go();
+  )..where((tbl) => tbl.updated.isSmallerThanValue(base))).go();
 
   Future<int> deleteExpired(DateTime now) => (delete(
     caches,

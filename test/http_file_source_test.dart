@@ -162,10 +162,30 @@ void main() {
     await expectLater(source.fetch(_key), throwsA(same(exception)));
   });
 
-  test('a key that is not a URL is a FormatException', () async {
-    final source = _respond(http.Response('', 200));
+  test('a key that is not an http or https URL with a host is a '
+      'FormatException, and sends no request', () async {
+    var requests = 0;
+    final source = HttpFileSource(
+      MockClient((request) async {
+        requests++;
+        return http.Response('', 200);
+      }),
+    );
 
-    await expectLater(source.fetch('http://['), throwsFormatException);
+    for (final key in [
+      'http://[',
+      'example.com/file.bin',
+      '/file.bin',
+      'http://',
+      'https:///file.bin',
+      'ftp://example.com/file.bin',
+    ]) {
+      await expectLater(source.fetch(key), throwsFormatException, reason: key);
+    }
+    expect(requests, 0);
+
+    await source.fetch('HTTP://example.com/file.bin');
+    expect(requests, 1);
   });
 
   test('sources of the same client and useCacheHeaders are equal', () {

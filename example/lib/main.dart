@@ -51,6 +51,9 @@ class _MyHomePageState extends State<MyHomePage> {
                   key: 'https://raw.githubusercontent.com/koji-1009/encrypt_file_loader/main/fixture/plain.json',
                   type: const TypePlain(),
                 );
+                if (!mounted) {
+                  return;
+                }
 
                 setState(() {
                   _result = switch (value) {
@@ -105,6 +108,9 @@ class _MyHomePageState extends State<MyHomePage> {
                   type: TypeAesCbc(key: key, iv: iv),
                   responseType: ResponseType.bodyText,
                 );
+                if (!mounted) {
+                  return;
+                }
 
                 setState(() {
                   _result = switch (value) {
