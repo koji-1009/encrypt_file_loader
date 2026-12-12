@@ -9,7 +9,9 @@ void main() {
   runApp(const MyApp());
 }
 
-class const MyApp({super.key}) extends StatelessWidget {
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -20,8 +22,11 @@ class const MyApp({super.key}) extends StatelessWidget {
   }
 }
 
-class const MyHomePage({super.key, required final String title})
-    extends StatefulWidget {
+class MyHomePage extends StatefulWidget {
+  const MyHomePage({super.key, required this.title});
+
+  final String title;
+
   @override
   State<MyHomePage> createState() => _MyHomePageState();
 }

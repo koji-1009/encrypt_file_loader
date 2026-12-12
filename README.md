@@ -255,5 +255,6 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 * `loadAndDecrypt` returns failures instead of throwing them: `LoaderDecryptError` when the file can't be decrypted, and `LoaderFetchError`, which replaces `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError`, when it can't be fetched.
 * `LoadResult` is now a sealed class: `LoadCached`, `LoadDownloaded` and `LoadFailed`.
 * On the web, use `drift_worker.js` instead of `drift_worker.dart.js`, and a `sqlite3.wasm` of sqlite3 3.x: copy both from `example/web`.
+* Remove `sqlite3_flutter_libs` 0.5 from your `pubspec.yaml`, or raise it to 0.6, and use sqlite3 3.x: drift_flutter, which the package uses, requires them.
 
 See the [changelog](https://pub.dev/packages/encrypt_file_loader/changelog) for the other changes.

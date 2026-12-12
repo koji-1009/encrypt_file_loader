@@ -1,4 +1,4 @@
-## [6.0.0] - 2026-12-10
+## [6.0.0] - 2026-12-12
 
 See [Migrating from 5.x](https://github.com/koji-1009/encrypt_file_loader#migrating-from-5x) in the README.
 
@@ -16,7 +16,7 @@ See [Migrating from 5.x](https://github.com/koji-1009/encrypt_file_loader#migrat
 * Return a `FormatException` for a key that isn't an `http` or `https` URL with a host, instead of throwing an `ArgumentError`. On the web, a URL without a scheme is still fetched.
 * Keep, in `deleteOldFiles`, the files cached in the same second as the time, which may have been cached after it.
 * On the web, use `drift_worker.js` instead of `drift_worker.dart.js`, and `sqlite3.wasm` of sqlite3 3.x. Stop importing the cache that 4.x stored in IndexedDB.
-* Stop using `sqlite3_flutter_libs`.
+* Stop using `sqlite3_flutter_libs`. drift_flutter, which the package uses, requires `sqlite3_flutter_libs` 0.6 and sqlite3 3.x.
 
 ### Features
 
