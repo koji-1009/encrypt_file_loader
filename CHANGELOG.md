@@ -4,7 +4,7 @@ See [Migrating from 5.x](https://github.com/koji-1009/encrypt_file_loader#migrat
 
 ### Breaking changes
 
-* Require Dart 3.13 and Flutter 3.47.
+* Require Dart 3.14 and Flutter 3.50.
 * Use and export webcrypto 0.6.
 * Rename the `url` argument of `loadAndDecrypt`, `load` and `getData` to `key`.
 * Add `close()`. The methods of a closed loader throw a `StateError`.

@@ -21,10 +21,10 @@ packages:
     dependency: transitive
     description:
       name: boring
-      sha256: "2b6fc8fd0a1b01e0d4e584e535c4119630592dbfbec8e5f9687bb3f106f7579f"
+      sha256: "4dec1614ca21785a7ff7311ad201a93433f9ef59fdc1bd09f1ecf22ebe26a369"
       url: "https://pub.dev"
     source: hosted
-    version: "0.5.0"
+    version: "0.6.0"
   change_case:
     dependency: transitive
     description:
@@ -483,10 +483,10 @@ packages:
     dependency: transitive
     description:
       name: webcrypto
-      sha256: de0adf436dc2f88eff07e7db709f2be8ad71bdaf049bd258dde869738c1db138
+      sha256: "218a9848047b56785bbd97369cb62449b29da8a14b65fd993fcb173b340226ae"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   xdg_directories:
     dependency: transitive
     description:
