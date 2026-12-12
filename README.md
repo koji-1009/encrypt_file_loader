@@ -67,7 +67,7 @@ The `error` of a `LoaderFetchError` from the default source, an `HttpFileSource`
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `HttpStatusException`      | The server responded with a status other than 200. It holds the `statusCode` and the `url`.                                                                                         |
 | `FetchConnectionException` | No response was received, for example because the server couldn't be reached. It holds the `cause` that the client threw. On the web, this includes a blocked cross-origin request. |
-| `FormatException`          | The key isn't a URL.                                                                                                                                                                |
+| `FormatException`          | The key isn't an `http` or `https` URL with a host. On the web, a URL without a scheme is fetched, relative to the app's base URL.                                                  |
 
 Only files that were fetched are cached, so the next call for a key whose fetch failed fetches it again.
 
@@ -102,7 +102,7 @@ final loader = EncryptFileLoader(
 
 * `load` fetches and caches a file without decrypting it. It returns `LoadCached` if the file was cached already and hadn't expired, `LoadDownloaded` if it was fetched, and `LoadFailed`, which holds the `error` and its `stackTrace`, if the source couldn't fetch it.
 * `getData` decrypts a cached file, or returns `null` if the file isn't cached or has expired. Where `loadAndDecrypt` returns a `LoaderDecryptError`, `getData` throws the error.
-* Each file is stored with the `group` of the call that fetched it, `'no_group'` by default. `deleteGroup` deletes the files of a group, `deleteOldFiles` the files cached at or before a time, `deleteExpired` the files that have expired, and `deleteAll` every file. Each returns how many files it deleted.
+* Each file is stored with the `group` of the call that fetched it, `'no_group'` by default. `deleteGroup` deletes the files of a group, `deleteOldFiles` the files cached at or before a time, `deleteExpired` the files that have expired, and `deleteAll` every file. Each returns how many files it deleted. A drift database stores times to the second, so `deleteOldFiles` keeps the files cached in the same second as the time.
 * `vacuum` rebuilds the database file to take as little disk space as possible. With [your own store](#using-your-own-store), it calls the store's `compact`.
 
 ## Lifecycle

@@ -59,7 +59,15 @@ Map<String, String?> _directives(String? value) {
   return directives;
 }
 
-int? _seconds(String? value) =>
-    value != null && _deltaSeconds.hasMatch(value.trim())
-    ? int.parse(value.trim())
-    : null;
+/// The greatest delta-seconds: RFC 9111 specifies that a greater value, or one
+/// that can't be represented, counts as 2^31, which keeps the expiry within the
+/// range of [DateTime].
+const _maxSeconds = 2147483648;
+
+int? _seconds(String? value) {
+  if (value == null || !_deltaSeconds.hasMatch(value.trim())) {
+    return null;
+  }
+  final seconds = int.tryParse(value.trim());
+  return seconds == null || seconds > _maxSeconds ? _maxSeconds : seconds;
+}

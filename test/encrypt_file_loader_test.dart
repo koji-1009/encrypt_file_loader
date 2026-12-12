@@ -597,17 +597,22 @@ void main() {
     expect(await mocked.deleteGroup('a'), 2);
     expect(await mocked.deleteAll(), 1);
 
+    // The database stores times to the second: a file of the same second as
+    // the base may have been cached after it, so it is kept.
     await mocked.load(key: 'old');
-    time = time.add(const Duration(seconds: 1));
+    time = time.add(const Duration(milliseconds: 1900));
     await mocked.load(key: 'new');
     expect(
-      await mocked.deleteOldFiles(time.subtract(const Duration(seconds: 1))),
+      await mocked.deleteOldFiles(
+        time.subtract(const Duration(milliseconds: 800)),
+      ),
       1,
     );
     expect(
       await mocked.getData(key: 'new', type: const TypePlain()),
       isNotNull,
     );
+    expect(await mocked.deleteOldFiles(time), 0);
 
     await mocked.load(key: 'expiring');
     expect(await mocked.deleteExpired(), 0);
@@ -651,6 +656,14 @@ void main() {
 
     await first.close();
     expect(await second.load(key: _key), isA<LoadCached>());
+
+    // A cached file is read once to be checked and decrypted.
+    store.getCount = 0;
+    expect(
+      await second.loadAndDecrypt(key: _key, type: const TypePlain()),
+      isA<LoaderSuccess>(),
+    );
+    expect(store.getCount, 1);
   });
 
   test('a file deleted from the store before it was read is a '
@@ -924,12 +937,16 @@ class _FakeSource(final Future<SourceFile> Function(String key) _fetch)
 class _MemoryStore implements CacheStore {
   final files = <String, CachedFile>{};
   int compactCount = 0;
+  int getCount = 0;
 
   /// When set, [put] stores nothing, as if the file were deleted at once.
   bool dropPuts = false;
 
   @override
-  Future<CachedFile?> get(String key) async => files[key];
+  Future<CachedFile?> get(String key) async {
+    getCount++;
+    return files[key];
+  }
 
   @override
   Future<void> put(String key, CachedFile file) async {

@@ -125,11 +125,16 @@ class EncryptFileLoader._(
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
   }) => _resources.run(() async {
-    switch (await _load(key: key, responseType: responseType, group: group)) {
+    final (result, cached) = await _load(
+      key: key,
+      responseType: responseType,
+      group: group,
+    );
+    switch (result) {
       case LoadCached() || LoadDownloaded():
         // The file may have expired since it was loaded, as one that the
         // source makes expire at once has: it is still the file just loaded.
-        final cache = await _store.get(key);
+        final cache = cached ?? await _store.get(key);
         if (cache == null) {
           return const LoaderEmpty();
         }
@@ -168,18 +173,25 @@ class EncryptFileLoader._(
     required String key,
     ResponseType responseType = ResponseType.bodyBytes,
     String group = 'no_group',
-  }) => _resources.run(
-    () => _load(key: key, responseType: responseType, group: group),
-  );
+  }) => _resources.run(() async {
+    final (result, _) = await _load(
+      key: key,
+      responseType: responseType,
+      group: group,
+    );
+    return result;
+  });
 
-  Future<LoadResult> _load({
+  /// Loads the file of [key] like [load], and returns the cached file too if
+  /// it was cached already, so that [loadAndDecrypt] doesn't read it again.
+  Future<(LoadResult, CachedFile?)> _load({
     required String key,
     required ResponseType responseType,
     required String group,
   }) async {
     final cached = await _store.get(key);
     if (cached != null && !_hasExpired(cached)) {
-      return const LoadCached();
+      return (const LoadCached(), cached);
     }
 
     final store = _store;
@@ -188,7 +200,7 @@ class EncryptFileLoader._(
     final fetchKey = (key, source, responseType);
     final running = fetching[fetchKey];
     if (running != null) {
-      return running;
+      return (await running, null);
     }
 
     final started = _fetch(
@@ -204,7 +216,7 @@ class EncryptFileLoader._(
         fetching.remove(fetchKey);
       }
     }).ignore();
-    return started;
+    return (await started, null);
   }
 
   /// The object by which loaders that share a cache are known: the database
@@ -270,6 +282,9 @@ class EncryptFileLoader._(
 
   /// Deletes the files cached at or before [base], and returns how many were
   /// deleted.
+  ///
+  /// A drift database stores the time a file was cached to the second, so it
+  /// keeps the files cached in the same second as [base].
   Future<int> deleteOldFiles(DateTime base) =>
       _resources.run(() => _store.deleteOldFiles(base));
 

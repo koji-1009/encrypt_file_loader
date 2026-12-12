@@ -8,14 +8,16 @@ import 'package:encrypt_file_loader/src/cache_control.dart';
 import 'package:encrypt_file_loader/src/clock.dart';
 import 'package:encrypt_file_loader/src/content_disposition.dart';
 import 'package:encrypt_file_loader/src/source.dart';
-import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:http/http.dart' as http;
 
 /// A [FileSource] that sends a GET request for the URL of a key with a
 /// `Client` of package:http, and returns the response body.
 ///
 /// [fetch] throws:
-/// * a [FormatException] if the key isn't a URL.
+/// * a [FormatException] if the key isn't an `http` or `https` URL with a
+///   host. On the web, a URL without a scheme, which the browser resolves
+///   against the app's base URL, is fetched too.
 /// * a [FetchConnectionException] for a `ClientException`, which
 ///   package:http throws for a failure to communicate with the server, for an
 ///   [IOException], such as a `HandshakeException` that `IOClient` doesn't
@@ -46,7 +48,7 @@ final class const HttpFileSource(
 
   @override
   Future<SourceFile> fetch(String key) async {
-    final url = Uri.parse(key);
+    final url = _url(key);
     final http.Response response;
     try {
       response = await client.get(url);
@@ -99,6 +101,20 @@ final class const HttpStatusException(final int statusCode, final Uri url)
     implements Exception {
   @override
   String toString() => 'HttpStatusException: $statusCode for $url';
+}
+
+/// The URL of [key]. Clients throw an [ArgumentError], which the loader
+/// rethrows, for a URL without the scheme `http` or `https` or without a host,
+/// so this throws a [FormatException] for one instead. On the web, the browser
+/// resolves a URL without a scheme against the app's base URL.
+Uri _url(String key) {
+  final url = Uri.parse(key);
+  final isHttp = url.isScheme('http') || url.isScheme('https');
+  final isValid = isHttp ? url.host.isNotEmpty : kIsWeb && !url.hasScheme;
+  if (!isValid) {
+    throw FormatException('Expected an http or https URL', key);
+  }
+  return url;
 }
 
 String? _filename(String? disposition, Uri url) {
