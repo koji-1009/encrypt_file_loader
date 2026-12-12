@@ -249,7 +249,7 @@ Put `sqlite3.wasm` and `drift_worker.js` in your app's `web/` directory, or pass
 
 ## Migrating from 5.x
 
-* The package requires Dart 3.13 and Flutter 3.47, and exports webcrypto 0.6, whose `KeyPair` is now a record.
+* The package requires Dart 3.14 and Flutter 3.50, and exports webcrypto 0.6, whose `KeyPair` is now a record.
 * Call `close()` when a loader is no longer needed. The methods of a closed loader throw a `StateError`.
 * The `url` argument of `loadAndDecrypt`, `load` and `getData` is now `key`.
 * `loadAndDecrypt` returns failures instead of throwing them: `LoaderDecryptError` when the file can't be decrypted, and `LoaderFetchError`, which replaces `LoaderFailed`, `LoaderConnectionError`, `LoaderUrlError` and `LoaderFormatError`, when it can't be fetched.
